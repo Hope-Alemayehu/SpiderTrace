@@ -1278,3 +1278,146 @@ The ZX vs Raw rows go in both directions across seeds, which is what run-to-run 
   - A linear probe tests linear readability only.
   - The link to errors is correlational.
   - The d=3 probe also rests on fewer fired detectors (0.87 per shot).
+
+## Phase 3, S9 (session C: which half of C4 matters; replacement seed at 100k)
+- **Date:** 2026-11-28. One Kaggle GPU commit run; runs started 04:45 (residual only), 08:41 (LayerNorm only) and 12:44 UTC (seed 3).
+- **Where:** Kaggle GPU, torch 2.11.0+cu130, stim 1.16.0, PyMatching 2.4.0.
+- **Commit:** 10cc3bc (clean) for all three.
+- **Purpose:**
+  - C2c: is the C4 gain carried by the residual connections, by LayerNorm, or by both?
+  - The prediction written before the runs was that residual-only would get most of the gain, since it keeps the local signal (smoothing analysis, 2026-11-24).
+  - Also a replacement for C0 100k seed 0, which failed to train (S6).
+- **Commands** (common part: `python qec_run.py --d 5 --p 0.003 --shots 50000 --split-seed 12345 --arms A --epochs 60 --patience 60 --lr 1e-3 --lr-schedule cosine --lr-min 1e-5 --grad-clip 1.0 --eval-set data/eval_d5_p0.003_seed12347_200k.npz --expect-mwpm-errors 36 --device cuda`):
+  - Residual only: `--train-shots 300000 --seeds 0 1 2 --residual --outdir .../res_only_v2`
+  - LayerNorm only: `--train-shots 300000 --seeds 0 1 2 --norm layer --outdir .../ln_only_v2`
+  - C0 seed 3: `--train-shots 100000 --seeds 3 --outdir .../base_v2_100k_s3`
+- **Setup:** recipe v2. The 300k runs use the same fixed 300,000 training shots as S3 C0 and C4. Seed 3 uses the same 100,000 as S6. Parameters: residual only 78,053 (as C0), LayerNorm only 78,821 (as C4).
+- **Checks:** the cell verified the d=5 eval-set sha256 before running; all four eval-set checks pass in every run; `--expect-mwpm-errors 36` passed; no run failed to train.
+- **Files** (each with `_weights/` and `_bigtest_probs.npz`):
+  - Residual only: results/run_20261128T084107Z_d5_p0.003.json
+  - LayerNorm only: results/run_20261128T124402Z_d5_p0.003.json
+  - C0 100k seed 3: results/run_20261128T131251Z_d5_p0.003.json
+
+**Big test set (200,000 shots, MWPM 664, correlated matching 475), fixed 300k training set**
+
+| Run | Seed 0 | Seed 1 | Seed 2 | Mean | Range |
+|---|---|---|---|---|---|
+| C0 (S3) | 1,272 | 1,249 | 1,184 | 1,235.0 | 88 |
+| Residual only | 1,096 | 1,154 | 1,244 | 1,164.7 | 148 |
+| LayerNorm only | 1,286 | 1,090 | 1,263 | 1,213.0 | 196 |
+| C4 = both (S3) | 968 | 972 | 986 | 975.3 | 18 |
+
+- Every run is significantly worse than MWPM (residual only, fixed / newly wrong: 195 / 627, 196 / 686, 203 / 783; LayerNorm only: 181 / 803, 197 / 623, 193 / 792; p below 1e-50).
+
+**Decision rule**
+- **Residual only vs C0: not passed.** Gap 70.3, but the runs overlap (worst residual-only 1,244 vs best C0 1,184); ranges 148 and 88.
+- **LayerNorm only vs C0: not passed.** Gap 22.0, ranges 196 and 88.
+- **Residual only vs LayerNorm only: no decision** (gap 48.3, ranges 148 and 196).
+- **C4 beats each half:** vs residual only, gap 189.3 (ranges 148 and 18); vs LayerNorm only, gap 237.7 (ranges 196 and 18). Every C4 run beats every run of either half.
+
+**On the data scale** (`exchange.halves_300k`): each half's gap to C0 at 300k, converted with C0's fitted slope (-567.9 errors per e-fold, S6):
+
+| Model | Gap to C0 | e-folds of data | Data factor |
+|---|---|---|---|
+| Residual only | 70.3 | 0.124 | 1.13x |
+| LayerNorm only | 22.0 | 0.039 | 1.04x |
+| Both (C4) | 259.7 | 0.457 | 1.58x |
+| Sum of the two halves | | 0.163 | (1.18x) |
+
+**Training**
+
+| Run | Seed | best_epoch | Epoch-1 val loss | Best val loss (train) | Epoch-1 gradient norm max | Val spikes | s / epoch |
+|---|---|---|---|---|---|---|---|
+| Residual only | 0 / 1 / 2 | 52 / 45 / 35 | 0.111 / 0.081 / 0.117 | 0.0177 (0.0153) / 0.0191 (0.0150) / 0.0196 (0.0176) | 15,032 / 7,337 / 13,848 | 17 / none / none | 77.4 |
+| LayerNorm only | 0 / 1 / 2 | 52 / 51 / 54 | 0.441 / 0.437 / 0.501 | 0.0189 (0.0153) / 0.0167 (0.0136) / 0.0182 (0.0164) | 1,068 / 997 / 710 | none | 79.4 to 79.9 |
+
+- Residual only learns fastest at the start (epoch-1 val loss 0.08 to 0.12, against about 0.44 for C0 and LayerNorm only) and has the two largest epoch-1 gradient spikes (15,032 and 13,848) of the 39 d=5 training runs whose JSONs record them (next largest: 9,355, S2 and S3 C0).
+
+**Replacement seed, C0 at 100k:** seed 3 makes 1,884 big-test errors (primary 71; best epoch 41; 26.6 s per epoch). With it, C0 at 100k has three trained runs: 1,913 / 1,867 / 1,884, mean 1,888.0, range 46 (seed 0 still listed as failed).
+- C4 vs C0 at 100k with these three runs passes the rule: gap 301.3, ranges 46 and 128 (`rule.resln_v2_100k_vs_base_v2_100k_all_excl_failed`).
+- The ledger merges both records as `base_v2_100k_all`.
+- Refitting S6 with this mean: C0's slope is -567.9 per e-fold (unchanged to the first decimal); data factors 1.61x / 1.64x / 1.61x at 35k / 100k / 300k (unchanged to two decimals); 100k check +29.3 instead of +31.3.
+
+## Interpretation (Phase 3, S9)
+- **The prediction failed.** Residual only is the larger half, but it gives 1.13x of the 1.58x, and neither half alone passes the rule against C0.
+- **The two parts are super-additive.** Together they are worth almost 3x the sum of their separate effects in e-folds (0.457 vs 0.163). The finding is the combination, not a dominant half.
+- **Consequence for the mechanism (P3):** residual only keeps the residual skip path, yet gains little, so "keeping the local signal" cannot be the whole explanation. See the smoothing analysis of the halves below.
+- **Seed 3 completes the 100k point;** the S6 conclusions do not change.
+
+## Phase 3, S10 (d=7: three of four runs)
+- **Date:** 2026-11-28. A second Kaggle GPU commit run, in parallel with S9; runs started 12:47 (C0 35k), 14:19 (C4 35k) and 15:58 UTC (C0 100k).
+- **Commit:** 10cc3bc (clean). torch 2.11.0+cu130.
+- **Purpose:** test whether C4's data factor transfers to d=7, a code far from MWPM's level. Prediction (paper plan, 2026-11-27): parallel curves and about 1.6x.
+- **Setup:** d=7, p=0.003, recipe v2, seeds 0 1 2, same split seeds as d=3 and d=5 (training sets nested). The d=7 graph has 337 nodes and 3,116 directed edges. C0 78,053 parameters, C4 78,821.
+- **Test sets:**
+  - Primary: 7,500 d=7 shots, MWPM 8 errors, correlated matching 10.
+  - Big test: the stored set data/eval_d7_p0.003_seed12347_200k.npz (sha256 11c7597c...4f26, committed in 10cc3bc). MWPM 295 errors, correlated matching 155. The cell verified the sha256; all four checks pass on Kaggle.
+- **Not run:** C4 at 100k. The time guard projected it past the 11.5 h budget after the first three runs.
+- **Files** (each with `_weights/` and `_bigtest_probs.npz`):
+  - C0 35k: results/run_20261128T141915Z_d7_p0.003.json
+  - C4 35k: results/run_20261128T155843Z_d7_p0.003.json
+  - C0 100k: results/run_20261128T194650Z_d7_p0.003.json
+
+**Big test set (200,000 d=7 shots, MWPM 295, correlated matching 155)**
+
+| Run | Train graphs | Seed 0 | Seed 1 | Seed 2 | Mean | Range | Ratio to MWPM |
+|---|---|---|---|---|---|---|---|
+| C0 | 35k | 14,893 | 10,003 | 7,880 | 10,925.3 | 7,013 | 26.7 to 50.5 |
+| C4 | 35k | 6,222 | 5,533 | 4,676 | 5,477.0 | 1,546 | 15.9 to 21.1 |
+| C0 | 100k | 5,013 | 4,654 | 5,073 | 4,913.3 | 419 | 15.8 to 17.2 |
+
+- No run failed to train. Every run is far worse than MWPM and correlated matching (p below the double-precision floor).
+- **Correlated matching is strong at d=7:** 155 errors, 47% fewer than MWPM (d=5: 28% fewer; d=3: 3% more).
+- **C0 at 35k is very unstable:** 7,880 to 14,893 errors across seeds; best val loss 0.0917 to 0.2008.
+
+**Decision rule, C4 vs C0 at 35k: not passed, on the range term only.** Every C4 run beats every C0 run (worst C4 6,222 vs best C0 7,880), but C0's range (7,013) exceeds the mean gap (5,448.3).
+
+**Primary test set (7,500 shots, MWPM 8):** C0 35k 552 / 341 / 268; C4 35k 218 / 179 / 164; C0 100k 162 / 159 / 168.
+
+**Training**
+
+| Run | best_epoch | Epoch-1 val loss | Best val loss (train) | Epoch-1 gradient norm max | s / epoch |
+|---|---|---|---|---|---|
+| C0, 35k | 59 / 55 / 59 | 0.567 / 0.567 / 0.573 | 0.2008 (0.2068) / 0.1507 (0.1676) / 0.0917 (0.1037) | 41,206 / 19,299 / 43,924 | 28.7 |
+| C4, 35k | 60 / 60 / 59 | 2.631 / 2.128 / 2.230 | 0.0926 (0.0998) / 0.0733 (0.0805) / 0.0687 (0.0743) | 5,887 / 5,771 / 5,299 | 31.1 |
+| C0, 100k | 51 / 60 / 59 | 0.567 / 0.573 / 0.581 | 0.0611 (0.0715) / 0.0576 (0.0585) / 0.0631 (0.0661) | 39,995 / 18,132 / 33,053 | 71.4 to 78.6 |
+
+- Best epochs sit at the end of the schedule (55 to 60) in most runs: the d=7 models are still improving at 60 epochs.
+
+**Provisional data factor at d=7** (`d7.data_factor`): C0's line through its 35k and 100k means has a slope of -5,726.7 errors per e-fold. C4's gap at 35k (5,448.3) is then 0.95 e-folds, a factor of 2.59x. This assumes the C4 curve is parallel to C0's; it needs C4 at 100k.
+
+## Interpretation (Phase 3, S10)
+- **C4 helps at d=7 by a large margin** (every C4 run beats every C0 run at 35k), but the rule as written does not pass because C0 is so unstable at 35k.
+- **The provisional factor (2.6x) is larger than at d=5 (1.6x).** If it holds with C4 at 100k, the backbone matters more on bigger graphs, the alternative written into the prediction. Not concluded yet: two C0 points, one C4 point, and a very noisy C0 at 35k.
+- **d=7 is far from MWPM's level** (C0 at 100k is 16.7x MWPM), as intended. Unlike d=3, no floor effect is expected here.
+- **Next:** C4 at d=7, 100k (one GPU run, about 4.5 h; cell written 2026-11-30).
+
+## 2026-11-30: smoothing inside the two halves (residual only, LayerNorm only; analysis, no training)
+- **Question:** S9 showed that neither half of C4 helps much alone. What does each half do inside the network that the combination does both of?
+- **Where:** local Windows CPU, torch 2.14.1+cpu. The JSON records commit 10cc3bc with uncommitted tracked changes (the new `--set` option of `analysis/p4_trained_smoothing.py`). Wall time 258 s.
+- **Command:** `python analysis/p4_trained_smoothing.py --set halves` (4,000 d=5 big-test shots, probe on the first 1,000).
+- **Models:** S9 residual-only and LayerNorm-only, seeds 0 1 2, trained on the fixed 300k set; and both architectures before training. The C0 and C4 models at 300k fixed have no saved weights (saving started with S4), so the comparison uses the 35k models and the final model from the 2026-11-24 analysis, which were trained on different data.
+- **Check:** every reloaded trained model gives exactly its run's wrong-shot list on these shots.
+- **Output:** analysis/phase3_results/p4_trained_smoothing_d5_halves.json. Ledger keys `smooth_halves.*`.
+
+**Layer 4, mean of 3 seeds** (C0 and C4 rows from `smooth.*`)
+
+| Model | Linear probe for the fired bit | Effective rank | Unfired detector norm | Boundary norm |
+|---|---|---|---|---|
+| C0, untrained | 0.758 | 1.04 | 55.0 | 372.7 |
+| Residual only, untrained | 1.000 | 1.05 | 105.5 | 716.9 |
+| LayerNorm only, untrained | 0.848 | 3.90 | 7.1 | 7.0 |
+| C4, untrained | 1.000 | 5.11 | 19.8 | 19.8 |
+| C0, trained 35k | 0.665 | 1.42 | 0.67 | 16.8 |
+| Residual only, trained 300k | 1.000 | 2.89 | 2.19 | 29.1 |
+| LayerNorm only, trained 300k | 0.628 | 1.39 | 0.46 | 0.3 |
+| C4, trained 35k | 1.000 | 4.48 | 2.29 | 7.92 |
+
+**Probe, layers 0 to 4:** LayerNorm only trained 1.000, 1.000, 0.957, 0.867, 0.628. Residual only, trained and untrained: 1.000 at every layer.
+
+## Interpretation (smoothing inside the two halves)
+- **Residual only keeps the fired signal** (probe 1.00 at every layer, as in C4), yet gains only 1.13x. So keeping the local signal is not sufficient.
+- **LayerNorm only loses it** with depth, much as C0 does (probe 0.63 at layer 4), and gains only 1.04x.
+- **At initialisation each half fails differently.** Residual only blows up even more than C0 (boundary norm 717 vs 373, rank 1.05), and two of its runs have the largest epoch-1 gradient spikes of any d=5 run (S9). LayerNorm only keeps the scale under control (norms about 7) but has no skip path.
+- **Reading, correlational:** the residual path keeps each detector's own signal, and LayerNorm keeps the residual stream from blowing up at the start. C4 has both properties, and only C4 helps much. This replaces the earlier one-factor wording ("C4 keeps the local signal").
+- **Caveats:** the halves were trained on 300k fixed graphs, and the C0 and C4 models compared here on 35k; the boundary-to-detector norm ratio after training does not track performance (final model 9.5x, C4 at 35k 3.5x); a direct test would be an intervention, for example residual only with learning-rate warmup.

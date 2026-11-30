@@ -76,6 +76,17 @@ CONFIGS = {
             init_from={"init_base": "base_35k", "init_resln": "resln_35k"},
             out="p4_trained_smoothing_d3.json"),
 }
+# Named extra sets (--set NAME), each on one distance. "halves": the two halves of residual +
+# LayerNorm at d=5 (session C), trained on the fixed 300k set. The default and full residual +
+# LayerNorm models at 300k fixed have no saved weights (saving started later), so the halves are
+# compared with the 35k models and the final model in CONFIGS[5], which differ in data.
+CONFIG_SETS = {
+    "halves": dict(d=5, eval_set="data/eval_d5_p0.003_seed12347_200k.npz",
+                   runs={"res_only_300k": "results/run_20261128T084107Z_d5_p0.003.json",
+                         "ln_only_300k": "results/run_20261128T124402Z_d5_p0.003.json"},
+                   init_from={"init_res_only": "res_only_300k", "init_ln_only": "ln_only_300k"},
+                   out="p4_trained_smoothing_d5_halves.json"),
+}
 D = 5                                   # set from --d in main()
 EVAL_SET = CONFIGS[D]["eval_set"]
 RUNS = CONFIGS[D]["runs"]
@@ -228,15 +239,19 @@ def main():
     global D, EVAL_SET, RUNS
     ap = argparse.ArgumentParser()
     ap.add_argument("--d", type=int, default=5, choices=sorted(CONFIGS))
+    ap.add_argument("--set", default=None, choices=sorted(CONFIG_SETS),
+                    help="a named extra set of models instead of --d's default set")
     ap.add_argument("--n-shots", type=int, default=4000)
     ap.add_argument("--n-probe", type=int, default=1000)
     ap.add_argument("--out", default=None,
                     help="default: analysis/phase3_results/p4_trained_smoothing.json for d=5, "
                          "..._d3.json for d=3")
     a = ap.parse_args()
-    D, EVAL_SET, RUNS = a.d, CONFIGS[a.d]["eval_set"], CONFIGS[a.d]["runs"]
+    cfg = CONFIG_SETS[a.set] if a.set else CONFIGS[a.d]
+    D = cfg["d"] if a.set else a.d
+    EVAL_SET, RUNS = cfg["eval_set"], cfg["runs"]
     if a.out is None:
-        a.out = str(HERE / "phase3_results" / CONFIGS[a.d]["out"])
+        a.out = str(HERE / "phase3_results" / cfg["out"])
     torch.set_num_threads(8)
     t0 = time.perf_counter()
 
@@ -299,7 +314,7 @@ def main():
                   f"{layers[4]['cos_all']:.3f}, eff.rank {layers[4]['effective_rank']:.2f}, "
                   f"probe {layers[4]['probe_fired_bit']['balanced_accuracy']:.3f} "
                   f"({time.perf_counter() - t0:.0f} s)")
-    for label, hp_from in CONFIGS[D]["init_from"].items():
+    for label, hp_from in cfg["init_from"].items():
         for seed in SEEDS:
             model = build_init(hps[hp_from], seed)
             layers, logit = analyse(model, shots, a.n_probe, src, dst, bnd_idx)
