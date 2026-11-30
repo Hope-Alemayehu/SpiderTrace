@@ -20,8 +20,6 @@ Homepage = "https://github.com/Hope-Alemayehu/SpiderTrace"
 
 [project.scripts]
 spidertrace = "spidertrace.display_all_zx:display_all_zx_diagrams"
-spidertrace-test = "spidertrace.test_simple:main"
-spidertrace-custom = "spidertrace.test_custom:test_custom_circuit"
 
 [tool.setuptools.packages.find]
 include = ["spidertrace*"]
