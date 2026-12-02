@@ -1,0 +1,41 @@
+{
+ "what": "plain MWPM and correlated matching, decode_batch only, on the stored d=5 test set; matchings built beforehand and not timed",
+ "eval_set": "data/eval_d5_p0.003_seed12347_200k.npz",
+ "d": 5,
+ "p": 0.003,
+ "rounds": 5,
+ "n_shots": 200000,
+ "errors": {
+  "mwpm": 664,
+  "corr": 475
+ },
+ "repeats": 5,
+ "mwpm_decode_batch_s": [
+  0.2156360999797471,
+  0.2135499999858439,
+  0.21939929999643937,
+  0.2213507000124082,
+  0.21857980004278943
+ ],
+ "corr_decode_batch_s": [
+  0.5955198999727145,
+  0.6113707000040449,
+  0.5975138999638148,
+  0.5999456000281498,
+  0.5981979000498541
+ ],
+ "old_mwpm_timer_reproduced_s": 3.827369100006763,
+ "syndrome_extraction_from_graphs_s": 3.530517500010319,
+ "machine": {
+  "cpu": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.10"
+ },
+ "library_versions": {
+  "pymatching": "2.4.0",
+  "stim": "1.16.0",
+  "numpy": "2.5.3"
+ },
+ "git_commit": "ad50575fb3bf6c0da0490b31252782dd530adf02",
+ "utc": "20261202T151056Z"
+}
