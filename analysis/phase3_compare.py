@@ -6,7 +6,8 @@
 Each path is one qec_run.py JSON run with --seeds 0 1 --big-test-shots 200000.
 Checks before comparing (any failure stops the script):
   * every run has the same settings except the architecture flags
-    (norm, readout, head, residual, depth, boundary, sublattice_types) and outdir;
+    (norm, readout, head, residual, depth, boundary, sublattice_types, zx_links,
+    link_gate) and outdir;
   * the same big test set (n, sampler seed, identical MWPM wrong-shot list) and
     the same primary test set (identical MWPM wrong-shot list);
   * the same seeds.
@@ -27,7 +28,10 @@ from pathlib import Path
 
 from scipy.stats import binomtest
 
-ARCH_KEYS = {"norm", "readout", "head", "residual", "depth", "boundary", "sublattice_types"}
+ARCH_KEYS = {"norm", "readout", "head", "residual", "depth", "boundary", "sublattice_types",
+             "zx_links", "link_gate"}
+# Flags added after the first runs: a JSON without one ran with its default.
+ARCH_DEFAULTS = {"zx_links": "none", "link_gate": False}
 FREE_KEYS = ARCH_KEYS | {"outdir", "resume", "device"}
 ALPHA = 0.05
 
@@ -77,7 +81,8 @@ def main():
                      "seeds": seeds, "configs": {}}
     for name, r in data.items():
         cfg = r["provenance"]["config"]
-        flags = {k: cfg.get(k) for k in sorted(ARCH_KEYS) if cfg.get(k) != bcfg.get(k)}
+        flags = {k: cfg.get(k, ARCH_DEFAULTS.get(k)) for k in sorted(ARCH_KEYS)
+                 if cfg.get(k, ARCH_DEFAULTS.get(k)) != bcfg.get(k, ARCH_DEFAULTS.get(k))}
         rec = {"flags": flags, "commit": r["provenance"].get("git_commit"),
                "n_params": r["arms"]["A"]["model"]["n_params"], "per_seed": {}}
         pooled_b = pooled_c = 0

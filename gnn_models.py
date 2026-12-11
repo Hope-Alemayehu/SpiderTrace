@@ -88,6 +88,43 @@ _POOLS = {"add-mean-max": (global_add_pool, global_mean_pool, global_max_pool),
           "fired": (global_mean_pool, global_max_pool)}
 
 
+class GatedLinkGINE(nn.Module):
+    """GINEConv on the DEM edges plus a gated sum over the ZX link edges
+    (graph_variants zx_links), for --link-gate:
+
+        out_i = mlp((1 + eps) x_i + sum_{DEM j->i} relu(x_j + W e_ji)
+                                  + g_i * sum_{link j->i} relu(x_j + W e_ji)),
+        g_i   = sigmoid(w . x_i + b)
+
+    With no link edges this is exactly torch_geometric's GINEConv(mlp,
+    train_eps=True, edge_dim) (tests/test_zx_links.py checks it with copied
+    weights). The gate adds hidden + 1 parameters per layer and starts at 0.5:
+    each node learns, from its own state, how much to listen to the faults that
+    tie it to the other sublattice.
+    """
+
+    def __init__(self, mlp: nn.Module, hidden: int, edge_dim: int):
+        super().__init__()
+        from torch_geometric.nn import Linear as PygLinear
+        self.nn = mlp
+        self.eps = nn.Parameter(torch.zeros(1))
+        self.lin = PygLinear(edge_dim, hidden)      # as GINEConv builds it
+        self.gate = nn.Linear(hidden, 1)
+        nn.init.zeros_(self.gate.weight)
+        nn.init.zeros_(self.gate.bias)
+        self.last_gate = None                       # (num_nodes, 1) gate of the last forward
+
+    def _agg(self, x, edge_index, edge_attr):
+        msg = F.relu(x[edge_index[0]] + self.lin(edge_attr))
+        return torch.zeros_like(x).index_add_(0, edge_index[1], msg)
+
+    def forward(self, x, dem_ei, dem_ea, link_ei, link_ea):
+        g = torch.sigmoid(self.gate(x))
+        self.last_gate = g.detach()
+        out = (1 + self.eps) * x + self._agg(x, dem_ei, dem_ea) + g * self._agg(x, link_ei, link_ea)
+        return self.nn(out)
+
+
 def make_flip_head(in_dim: int, head: str = "linear") -> nn.Module:
     if head == "linear":
         return nn.Linear(in_dim, 1)
@@ -112,8 +149,16 @@ class GNNBackbone(nn.Module):
     def __init__(self, hidden: int = HIDDEN, num_layers: Optional[int] = None,
                  dropout: float = 0.1, norm: str = "none",
                  readout: str = "add-mean-max", residual: bool = False,
-                 node_in_dim: int = NODE_IN_DIM, edge_in_dim: int = EDGE_IN_DIM):
+                 node_in_dim: int = NODE_IN_DIM, edge_in_dim: int = EDGE_IN_DIM,
+                 link_gate: bool = False, link_col: Optional[int] = None):
         super().__init__()
+        # link_gate: message passing with GatedLinkGINE, which reads the ZX link
+        # edges (edge_attr[:, link_col] == 1) through a learned gate and the DEM
+        # edges exactly as GINEConv does. Needs a graph built with zx_links.
+        if link_gate and link_col is None:
+            raise ValueError("link_gate needs link_col (a graph with zx_links)")
+        self.link_gate = link_gate
+        self.link_col = link_col
         if norm not in NORM_CHOICES:
             raise ValueError(f"norm must be one of {NORM_CHOICES}, got {norm!r}")
         if readout not in READOUT_CHOICES:
@@ -136,7 +181,10 @@ class GNNBackbone(nn.Module):
                 nn.Linear(hidden, hidden),
             )
             # edge_dim projects the edge features to `hidden` internally.
-            self.convs.append(GINEConv(mlp, train_eps=True, edge_dim=edge_in_dim))
+            if link_gate:
+                self.convs.append(GatedLinkGINE(mlp, hidden, edge_in_dim))
+            else:
+                self.convs.append(GINEConv(mlp, train_eps=True, edge_dim=edge_in_dim))
         # Empty unless norm="layer", so the default model has exactly the original
         # parameters and state_dict keys.
         self.norms = nn.ModuleList(
@@ -149,8 +197,12 @@ class GNNBackbone(nn.Module):
     def forward(self, x, edge_index, edge_attr, batch) -> torch.Tensor:
         fired = x[:, 0] > 0.5          # input column 0; the boundary is never fired
         x = self.node_encoder(x)
+        if self.link_gate:
+            is_link = edge_attr[:, self.link_col] > 0.5
+            dem = (edge_index[:, ~is_link], edge_attr[~is_link])
+            link = (edge_index[:, is_link], edge_attr[is_link])
         for i, conv in enumerate(self.convs):
-            h = conv(x, edge_index, edge_attr)
+            h = conv(x, *dem, *link) if self.link_gate else conv(x, edge_index, edge_attr)
             if self.norms:
                 h = self.norms[i](h)
             h = F.relu(h)

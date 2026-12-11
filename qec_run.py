@@ -724,6 +724,43 @@ def predict_flips(model, dataset, device, return_prob=False):
     return pred
 
 
+def link_gate_stats(model, dataset, device, max_graphs=20000):
+    """Mean gate g_i of each GatedLinkGINE layer (--link-gate) over the nodes that
+    receive link edges, on the first max_graphs graphs of `dataset`: over all such
+    nodes, and over the fired ones only. Reporting only; never used for selection.
+    Returns None for a model without link gates."""
+    import torch
+    from torch_geometric.loader import DataLoader
+    from gnn_models import GatedLinkGINE
+
+    convs = [c for c in model.backbone.convs if isinstance(c, GatedLinkGINE)]
+    if not convs:
+        return None
+    col = model.backbone.link_col
+    model = model.to(device)
+    model.eval()
+    loader = DataLoader(dataset[:max_graphs], batch_size=hparam_batch_size(), shuffle=False)
+    s_all = np.zeros(len(convs))
+    s_fired = np.zeros(len(convs))
+    n_all = n_fired = 0
+    with torch.no_grad():
+        for batch in loader:
+            batch = batch.to(device)
+            model(batch)
+            linked = torch.zeros(batch.num_nodes, dtype=torch.bool, device=batch.x.device)
+            linked[batch.edge_index[1, batch.edge_attr[:, col] > 0.5]] = True
+            fired = linked & (batch.x[:, 0] > 0.5)
+            for i, c in enumerate(convs):
+                g = c.last_gate.view(-1)
+                s_all[i] += float(g[linked].sum())
+                s_fired[i] += float(g[fired].sum())
+            n_all += int(linked.sum())
+            n_fired += int(fired.sum())
+    return {"n_graphs": min(len(dataset), max_graphs),
+            "mean_gate_linked_nodes": (s_all / max(n_all, 1)).round(4).tolist(),
+            "mean_gate_fired_linked_nodes": (s_fired / max(n_fired, 1)).round(4).tolist()}
+
+
 def hparam_batch_size():
     return 256  # matches build_loaders()' default in gnn_models.py
 
@@ -965,7 +1002,8 @@ def run_arm(kind, d, p, shots, split_seed, model_seeds, lambdas, epochs, device,
             train_shots=None, extra_train_seed=None,
             norm="none", readout="add-mean-max", checkpoint=None, big_test_ds=None,
             train_opts=None, head="linear", residual=False, depth=None,
-            boundary="global", sublattice_types=False, fresh=None):
+            boundary="global", sublattice_types=False, fresh=None,
+            zx_links="none", link_gate=False):
     """Run one arm across all seeds, sweeping lambda per seed (Option A) and
     selecting best-by-validation. Returns the full grid plus the selected-lambda
     test results, and keeps the per-example correctness mask on the shared test set
@@ -987,6 +1025,12 @@ def run_arm(kind, d, p, shots, split_seed, model_seeds, lambdas, epochs, device,
     big test set, for every arm. Defaults: the original graph, unchanged objects.
     big_test_ds must be passed in the DEFAULT graph; it is transformed here.
 
+    zx_links ("none", "zx", "shuffled") adds the cross-sublattice fault links
+    (graph_variants) to every graph; link_gate reads them through
+    gnn_models.GatedLinkGINE instead of as ordinary GINEConv edges. Both apply
+    IDENTICALLY to every arm. With the defaults neither enters graph_args or
+    model_args, so the default run is the original one.
+
     train_opts: optimisation options passed to train() (lr, lr_schedule, lr_min,
     grad_clip, patience), applied IDENTICALLY to every arm; None or {} keeps
     train()'s defaults, the original training.
@@ -1002,10 +1046,17 @@ def run_arm(kind, d, p, shots, split_seed, model_seeds, lambdas, epochs, device,
     (best-val weights, on CPU)."""
     import graph_variants
     data_args = dict(train_shots=train_shots, extra_train_seed=extra_train_seed)
+    if link_gate and zx_links == "none":
+        raise ValueError("link_gate needs zx_links 'zx' or 'shuffled'")
     graph_args = dict(boundary=boundary, sublattice_types=sublattice_types)
-    node_in, edge_in = graph_variants.feature_dims(sublattice_types)
+    if zx_links != "none":
+        graph_args["zx_links"] = zx_links
+    node_in, edge_in = graph_variants.feature_dims(sublattice_types, zx_links)
     model_args = dict(norm=norm, readout=readout, head=head, residual=residual,
                       num_layers=depth, node_in_dim=node_in, edge_in_dim=edge_in)
+    if zx_links != "none":
+        # is_link is always the LAST edge column (graph_variants.build_spec).
+        model_args.update(link_gate=link_gate, link_col=edge_in - 1)
 
     def variant(ds):
         return graph_variants.transform(ds, d, p, **graph_args)
@@ -1119,6 +1170,11 @@ def run_arm(kind, d, p, shots, split_seed, model_seeds, lambdas, epochs, device,
                          "aux": aux,
                          "test_wrong_idx": np.flatnonzero(~correct_mask).tolist(),
                          "zero_fired_test": zf})
+        if link_gate:
+            # Reporting only, on the TEST split: how open each layer's gate is.
+            selected[-1]["link_gate_test"] = link_gate_stats(best_model, test_ds, device)
+            print(f"[{kind}] seed {seed} mean link gate per layer (linked nodes): "
+                  f"{selected[-1]['link_gate_test']['mean_gate_linked_nodes']}")
         test_correct[seed] = correct_mask
         test_truth[seed] = y_true
 
@@ -1344,7 +1400,7 @@ def main():
                          "is the expected one. Default: no check.")
     # ---- backbone options (all arms). Defaults reproduce the ORIGINAL backbone. ----
     from gnn_models import HEAD_CHOICES, NORM_CHOICES, READOUT_CHOICES
-    from graph_variants import BOUNDARY_CHOICES
+    from graph_variants import BOUNDARY_CHOICES, ZX_LINK_CHOICES
     ap.add_argument("--norm", choices=NORM_CHOICES, default="none",
                     help="normalization after each GINEConv: 'layer' = LayerNorm "
                          "before the ReLU. Applies to every arm. Default: none, as before.")
@@ -1372,6 +1428,17 @@ def main():
                     help="'per-round' replaces the single boundary node by one per "
                          "detector round (graph_variants). Applies to every arm. "
                          "Default: global, as before.")
+    ap.add_argument("--zx-links", choices=ZX_LINK_CHOICES, default="none",
+                    help="'zx' adds one edge per cross-sublattice detector pair that a "
+                         "single fault of the non-decomposed DEM flips together (the "
+                         "links decompose_errors cuts); 'shuffled' is its control, the "
+                         "same number of links moved to non-partner detectors at the "
+                         "same time gap (graph_variants). Applies to every arm. "
+                         "Default: none, as before.")
+    ap.add_argument("--link-gate", action="store_true",
+                    help="read the --zx-links edges through a learned per-node gate "
+                         "(gnn_models.GatedLinkGINE) instead of as ordinary edges. "
+                         "Needs --zx-links zx or shuffled. Default: off.")
     # ---- resume and extra evaluation. Defaults reproduce the ORIGINAL results. ----
     ap.add_argument("--resume", action="store_true",
                     help="continue an interrupted run from its per-epoch checkpoint "
@@ -1436,11 +1503,14 @@ def main():
         ap.error("--patience must be >= 1")
     if args.depth is not None and args.depth < 1:
         ap.error("--depth must be >= 1")
+    if args.link_gate and args.zx_links == "none":
+        ap.error("--link-gate needs --zx-links zx or shuffled")
     train_opts = dict(lr=args.lr, lr_schedule=args.lr_schedule, lr_min=args.lr_min,
                       grad_clip=args.grad_clip, patience=args.patience)
     arch_args = dict(norm=args.norm, readout=args.readout, head=args.head,
                      residual=args.residual, depth=args.depth, boundary=args.boundary,
-                     sublattice_types=args.sublattice_types)
+                     sublattice_types=args.sublattice_types,
+                     zx_links=args.zx_links, link_gate=args.link_gate)
     if args.extra_train_seed is not None and args.train_shots is None:
         ap.error("--extra-train-seed only applies with --train-shots")
     big_seed = None
