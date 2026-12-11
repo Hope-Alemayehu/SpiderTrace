@@ -1421,3 +1421,65 @@ The ZX vs Raw rows go in both directions across seeds, which is what run-to-run 
 - **At initialisation each half fails differently.** Residual only blows up even more than C0 (boundary norm 717 vs 373, rank 1.05), and two of its runs have the largest epoch-1 gradient spikes of any d=5 run (S9). LayerNorm only keeps the scale under control (norms about 7) but has no skip path.
 - **Reading, correlational:** the residual path keeps each detector's own signal, and LayerNorm keeps the residual stream from blowing up at the start. C4 has both properties, and only C4 helps much. This replaces the earlier one-factor wording ("C4 keeps the local signal").
 - **Caveats:** the halves were trained on 300k fixed graphs, and the C0 and C4 models compared here on 35k; the boundary-to-detector norm ratio after training does not track performance (final model 9.5x, C4 at 35k 3.5x); a direct test would be an intervention, for example residual only with learning-rate warmup.
+
+## Phase 3, S11 (d=7 complete; d=7 seeds 3 4 5 at 35k; default GNN + fresh data at d=5)
+- **Date:** runs 2026-11-30 on Kaggle GPU (T4), torch 2.11.0+cu130; files copied in 2026-12-01.
+- **Commits:** C4 d=7 100k at 10cc3bc (clean); the other three at 07891f5 (clean).
+- **Purpose:**
+  - d=7: the missing fourth cell (C4 at 100k, cut from S10 by the time guard), and seeds 3 4 5 at 35k, where C0 was too unstable for the range term.
+  - d=5: the default-backbone cell of backbone x data (PLAN open question: does fresh data give the same 1.22x on the default?). Prediction written before the run: if fresh data is worth the same e-folds on the default as on C4, the mean is about 1,124 errors (`exchange.fresh_on_default.predicted_mean_if_same_factor`, 1,123.6).
+- **Commands:**
+  - C4 d=7 100k: `python qec_run.py --d 7 --p 0.003 --shots 50000 --split-seed 12345 --train-shots 100000 --arms A --seeds 0 1 2 --residual --norm layer --epochs 60 --patience 60 --lr 1e-3 --lr-schedule cosine --lr-min 1e-5 --grad-clip 1.0 --eval-set data/eval_d7_p0.003_seed12347_200k.npz --device cuda --outdir /kaggle/working/results/d7_resln_v2_100k`
+  - d=7 35k, seeds 3 4 5: as S10 with `--train-shots 35000 --seeds 3 4 5`, outdirs `d7_base_v2_35k_s345` and (with `--residual --norm layer`) `d7_resln_v2_35k_s345`
+  - Default + fresh, d=5: `python qec_run.py --d 5 --p 0.003 --shots 50000 --split-seed 12345 --eval-set data/eval_d5_p0.003_seed12347_200k.npz --expect-mwpm-errors 36 --train-shots 300000 --fresh-train --seeds 0 1 2 --arms A --epochs 60 --patience 60 --lr 1e-3 --lr-schedule cosine --lr-min 1e-5 --grad-clip 1.0 --device cuda --outdir /kaggle/working/results/base_fresh_v2` (the C4_fresh_v2 command without `--residual --norm layer`)
+- **Files** (each with `_weights/` and `_bigtest_probs.npz`):
+  - C4 d=7 100k: results/run_20261130T092753Z_d7_p0.003.json
+  - C0 d=7 35k, seeds 3 4 5: results/run_20261130T085908Z_d7_p0.003.json
+  - C4 d=7 35k, seeds 3 4 5: results/run_20261130T104031Z_d7_p0.003.json
+  - Default + fresh, d=5: results/run_20261130T141117Z_d5_p0.003.json
+- **Ledger:** the 35k seeds are pooled with S10's seeds 0 1 2 as one record per configuration (`d7_base_v2_35k_all`, `d7_resln_v2_35k_all`, same pattern as `base_v2_100k_all`). `d7.data_factor` now uses the pooled records; its `records` field names them.
+
+**d=7 big test (200,000 shots, MWPM 295, correlated matching 155)**
+
+| Run | Train graphs | Errors per seed | Mean (runs that trained) | Range | Ratio to MWPM |
+|---|---|---|---|---|---|
+| C0 | 35k | 14,893 / 10,003 / 7,880 / 6,580 / 8,262 / 50,522 (seed 5 failed) | 9,523.6 | 8,313 | 22.3 to 50.5 (trained) |
+| C4 | 35k | 6,222 / 5,533 / 4,676 / 5,279 / 5,643 / 5,444 | 5,466.2 | 1,546 | 15.9 to 21.1 |
+| C0 | 100k | 5,013 / 4,654 / 5,073 | 4,913.3 | 419 | 15.8 to 17.2 |
+| C4 | 100k | 3,310 / 3,223 / 2,541 | 3,024.7 | 769 | 8.6 to 11.2 |
+
+- **C0 seed 5 at 35k failed to train:** its 50,522 big-test errors are exactly the true flips, it has val recall 0 at every epoch, and best_epoch is 10. Epoch-1 gradient norm max 37,114 (seeds 3 and 4: 11,407 and 26,542). It is left out of the mean and the rule, as at d=5.
+- Every run is far worse than MWPM and correlated matching (C4 100k: 107 to 114 MWPM errors fixed, 2,353 to 3,129 newly wrong).
+- **Primary test set (7,500 shots, MWPM 8):** C4 100k 119 / 114 / 99; C0 35k seeds 3 4 5: 241 / 293 / 1,958; C4 35k seeds 3 4 5: 187 / 210 / 191.
+- **Training:** C4 100k best epochs 55 / 47 / 58, 75 to 84 s per epoch.
+
+**Decision rule, d=7**
+- **100k: passes.** The worst C4 run (3,310) is below the best C0 run (4,654). Gap 1,888.7, ranges 419 and 769 (`rule.d7_resln_v2_100k_vs_d7_base_v2_100k`).
+- **35k, all seeds: not passed, on the range term only, as in S10.** Every C4 run beats every trained C0 run (worst C4 6,222 vs best C0 6,580), but C0's range (8,313) exceeds the gap (4,057.4) (`rule.d7_resln_v2_35k_all_vs_d7_base_v2_35k_all`).
+
+**Data factor, d=7** (`d7.data_factor`)
+- C0 line through its 35k and 100k means: -4,391.5 errors per e-fold. C4 line: -2,325.6. **The curves are not parallel** (slopes differ by 1.9x).
+- C4's gap is 4,057.4 at 35k (0.92 e-folds, **2.52x**) and 1,888.7 at 100k (0.43 e-folds, **1.54x**).
+- S10's provisional 2.59x used C0 at 35k with seeds 0 1 2 only.
+
+**d=5: default GNN + fresh data (big test, MWPM 664, correlated matching 475)**
+
+| Run | Errors per seed | Mean | Range | LER |
+|---|---|---|---|---|
+| Default, fixed 300k (S3) | 1,272 / 1,249 / 1,184 | 1,235.0 | 88 | 0.62% |
+| Default, fresh 300k per epoch | 1,344 / 1,098 / 1,051 | 1,164.3 | 293 | 0.58% |
+| C4, fixed 300k (S3) | 968 / 972 / 986 | 975.3 | 18 | 0.49% |
+| C4, fresh 300k per epoch (final) | 921 / 823 / 848 | 864.0 | 98 | 0.43% |
+
+- **Fresh vs fixed, default backbone: not passed.** Seed 0 (1,344) is worse than every fixed run; gap 70.7, ranges 88 and 293 (`rule.base_fresh_v2_vs_base_v2`). On the default's slope the gap is 0.12 e-folds, 1.13x (`exchange.fresh_on_default`), not significant.
+- **Prediction:** 1,123.6; observed 1,164.3 (+40.7), inside the fresh runs' range (293). Consistent with the prediction, but the run spread is too large to confirm or reject it.
+- **Backbone under fresh data: passes.** The worst C4 fresh run (921) is below the best default fresh run (1,051); gap 300.3, ranges 293 and 98 (`rule.final_vs_base_fresh_v2`). With fixed data the gap was 259.7.
+- No run failed. Epoch-1 gradient norm max 9,238 / 4,103 / 2,104; best val loss 0.0188 / 0.0162 / 0.0152 (seed 0 is the worst run on the big test too). Default d=5 recipe-v2 runs: 1 of 13 failed (`stability.d5_recipe_v2`).
+
+## Interpretation (Phase 3, S11)
+- **The backbone wins at d=7 at both sizes** (every C4 run beats every C0 run; the rule passes at 100k).
+- **The d=7 factor is not constant: 2.5x at 35k, 1.5x at 100k.** The S10 reading "larger at d=7 (2.6x), so the backbone matters more on bigger codes" does not hold at 100k, where the factor is close to d=5's 1.6x. The 35k value is inflated by C0's instability there (one failure; the rest span 6,580 to 14,893).
+- **Unlike d=3, this is not a floor effect:** both backbones are 8.6x to 17.2x above MWPM at 100k. A possible reason, not tested: C0 at 35k varies widely across seeds (best val loss 0.082 to 0.201 among the runs that trained; C4 0.069 to 0.098).
+- **Caveat:** two sizes per backbone, so each slope is a two-point line, and C0 at 35k is noisy. A third size (300k) would show whether the curves become parallel.
+- **Stability across distances:** the default failed 1 of 13 runs at d=5 and 1 of 9 at d=7; residual + LayerNorm 0 of 21 and 0 of 9.
+- **Fresh data on the default has no measurable effect;** on C4 it passes narrowly (1.22x). The data cannot say whether fresh data helps the default less, or the same amount hidden by the default's larger spread. The backbone effect holds under fresh data.
