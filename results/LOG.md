@@ -1677,3 +1677,45 @@ The ZX vs Raw rows go in both directions across seeds, which is what run-to-run 
   - C4 + fresh rerun at 5fb2797, ideally with seeds 3 4 5 as well: a same-commit reference, and enough runs to settle the range term against C4 (about 3.7 h per 3 seeds).
   - d=7 (1,224 links, correlated matching 155 vs MWPM 295): whether the gain grows with the share of correlated faults.
   - Hypothesis, not tested: whether the gate is needed (`--zx-links zx` without `--link-gate`).
+
+## Phase 3, S14 (pre-registered: ZXG vs C4 with fresh data, same commit, 6 runs each)
+- **Written:** 2026-12-12, before any S14 run started. Nothing below is changed after the runs.
+- **Question:** does C4 + ZX-gated links (ZXG) beat C4 at 300k fresh shots per epoch when both come from the same commit?
+- **Why:** in S13, ZXG vs C4 was not passed on the range term (gap 78.0, C4 range 98), and C4 came from a different commit (ed15ffa) and session.
+- **Runs** (all commit 5fb2797 clean, Kaggle GPU (T4), the S13 command, `--eval-set data/eval_d5_p0.003_seed12347_200k.npz --expect-mwpm-errors 36`):
+  - **C4 + fresh, seeds 0 to 5 (new).** Notebook 1, two invocations: seeds 0 1 2 (`--outdir .../c4_fresh_s012`), then seeds 3 4 5 (`.../c4_fresh_s345`).
+  - **ZXG, seeds 3 4 5 (new).** Notebook 2, `--zx-links zx --link-gate` (`.../zxg_fresh_s345`).
+  - **ZXG, seeds 0 1 2 (reused):** S13, results/run_20261211T191514Z_d5_p0.003.json. The commit and command are the same; only the session differs.
+  - The S4 C4 file (ed15ffa) is NOT pooled into S14.
+- **Expected cost:** C4 about 7.6 h (74.8 s per epoch), ZXG about 5.7 h (114 s per epoch); the two notebooks run at the same time.
+
+**Primary rule (unchanged from earlier sessions)**
+- ZXG beats C4 when every trained ZXG run has fewer big-test errors than every trained C4 run AND the mean gap exceeds the range of both configs. The same rule, with the names swapped, decides whether C4 beats ZXG.
+- With 6 runs per config, the rule is stricter than with 3: for normally spread counts, the expected range grows from about 1.69 to about 2.53 standard deviations. It is kept as it is, because it is conservative.
+- Even if the effect is real, "no decision" is a likely outcome: in S13 the C4 range alone (98) was larger than the gap (78).
+
+**Failed runs**
+- A run with more than 10x MWPM's big-test errors (more than 6,640) counts as failed. It is reported separately, and the rule is applied to the runs that trained, with the failure count stated (as proposed in S6).
+- If a config has fewer than 5 trained runs, replacement seed 6 (then 7) is run for that config before anything is decided.
+
+**Secondary (reported, not decisive)**
+- One-sided exact Mann-Whitney on the run counts. With 6 vs 6 runs, complete separation gives p = 1/924 = 0.0011.
+- Same-seed exact McNemar for seeds 0 to 5 (fixed / newly wrong shots).
+- Errors on K, the shots that correlated matching fixes over MWPM (the S13 analysis).
+
+**Outcomes, decided in advance**
+1. **ZXG passes vs C4:** claim "links from the fault structure improve the GNN at d=5 (same commit, 6 runs each)". Next: the gate ablation (`--zx-links zx` without `--link-gate`), then d=7.
+2. **C4 passes vs ZXG:** the claim that ZXG beats C4 is dropped. ZXG vs shuffled (S13) still stands as a result about structure vs extra edges.
+3. **No decision:** reported as "not resolved at 6 runs". No more seeds are added to this comparison after looking at the results. Next: d=7, where correlated faults are a larger share (correlated matching 155 vs MWPM 295) and the effect, if real, should be larger.
+
+**Procedure**
+- No analysis until all 9 new runs are in.
+- Checks before the rule is applied:
+  - provenance shows 5fb2797 clean;
+  - all four eval-set checks pass, and `--expect-mwpm-errors 36` passes;
+  - every run reaches 60 epochs;
+  - parameter counts are C4 78,821 and ZXG 79,593;
+  - library versions are recorded. If torch, PyG, stim or PyMatching differ from S13, this is stated as a caveat on the pooled ZXG seeds 0 to 2.
+- Analysis command:
+  `.venv/Scripts/python analysis/zxg_compare_multi.py C4=<c4_s012 json>+<c4_s345 json> ZXG=results/run_20261211T191514Z_d5_p0.003.json+<zxg_s345 json> SHUF=results/run_20261211T184817Z_d5_p0.003.json`
+  SHUF (S13, seeds 0 to 2) is included for reference only; S14 decides nothing about it.
