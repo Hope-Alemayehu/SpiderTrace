@@ -1483,3 +1483,197 @@ The ZX vs Raw rows go in both directions across seeds, which is what run-to-run 
 - **Caveat:** two sizes per backbone, so each slope is a two-point line, and C0 at 35k is noisy. A third size (300k) would show whether the curves become parallel.
 - **Stability across distances:** the default failed 1 of 13 runs at d=5 and 1 of 9 at d=7; residual + LayerNorm 0 of 21 and 0 of 9.
 - **Fresh data on the default has no measurable effect;** on C4 it passes narrowly (1.22x). The data cannot say whether fresh data helps the default less, or the same amount hidden by the default's larger spread. The backbone effect holds under fresh data.
+
+## Phase 3, S12 (ZX-gated links at 35k: C4, C4 + ZX links, C4 + shuffled links)
+- **Date:** 2026-12-11
+- **Where:** Kaggle, GPU (T4), torch 2.11.0+cu130, torch_geometric 2.8.1, stim 1.16.0, PyMatching 2.4.0. One session; runs started 09:36 (C4), 10:15 (ZXG) and 11:14 (shuffled) UTC.
+- **Commit:** 5fb2797 (clean) for all three.
+- **The arm (ZXG):**
+  - C4 plus the fault links that `decompose_errors` cuts: cross-sublattice detector pairs that one fault of the non-decomposed DEM flips together (d=5: 352 links next to the 502 DEM edges).
+  - Links carry the same edge features as DEM edges (weights on the DEM scale) plus an `is_link` column. A per-node, per-layer sigmoid gate, initialised at 0.5, scales the sum of link messages (`GatedLinkGINE`; 97 parameters per layer).
+  - Flip loss only, no auxiliary target. The structure is static (from the DEM), so it is known at test time.
+- **Control (shuffled):** the same number of links with the same feature values, each moved to a non-partner detector in the other sublattice at the same time gap and the nearest free spatial distance (RNG seed 0). At d=5 every link keeps its time gap; shuffled links are longer in space (mean 0.45 vs 0.27, normalised coordinates).
+- **Purpose:** do the links help, and is any gain from the fault structure rather than from extra edges? Correlated matching gets its gain over MWPM (475 vs 664) from exactly these correlations. 35k first, because it is cheap; the real test is 300k fresh data (sessions B and C).
+- **Commands** (common part: the S5 command with `--arms A --residual --norm layer`, i.e. `python qec_run.py --d 5 --p 0.003 --shots 50000 --split-seed 12345 --train-shots 35000 --seeds 0 1 2 --epochs 60 --patience 60 --lr 1e-3 --lr-schedule cosine --lr-min 1e-5 --grad-clip 1.0 --eval-set data/eval_d5_p0.003_seed12347_200k.npz --expect-mwpm-errors 36 --device cuda --arms A --residual --norm layer`):
+  - C4: `--outdir /kaggle/working/results/c4_35k`
+  - ZXG: `--zx-links zx --link-gate --outdir /kaggle/working/results/zxg_35k`
+  - Shuffled: `--zx-links shuffled --link-gate --outdir /kaggle/working/results/zxg_shuffled_35k`
+- **Setup:** recipe v2, as S5. Parameters: C4 78,821; ZXG and shuffled 79,593 (one more edge input column and the gates).
+- **Test sets:** the primary set (`--expect-mwpm-errors 36` passed; correlated matching 21). All three runs loaded the stored eval set with all four checks passing, sha256 4b9504da...2772; MWPM 664, correlated matching 475.
+- **Compared against:** S5 C4 at 35k (results/run_20261124T063211Z_d5_p0.003.json), same command at ba42925. C4 is rerun here so all three share the session and commit.
+- **Files** (each with a `_weights/` folder of 3 files and a `_bigtest_probs.npz`):
+  - C4: results/run_20261211T101534Z_d5_p0.003.json
+  - ZXG: results/run_20261211T111416Z_d5_p0.003.json
+  - Shuffled: results/run_20261211T121254Z_d5_p0.003.json
+
+**Big test set (200,000 shots, MWPM 664 errors, correlated matching 475)**
+
+| Run | Seed 0 | Seed 1 | Seed 2 | Mean | Range | Ratio to MWPM |
+|---|---|---|---|---|---|---|
+| C4 | 2,195 | 2,204 | 2,164 | 2,187.7 | 40 | 3.29 |
+| C4 + ZX links (ZXG) | 2,376 | 2,003 | 2,340 | 2,239.7 | 373 | 3.37 |
+| C4 + shuffled links | 2,329 | 2,154 | 2,213 | 2,232.0 | 175 | 3.36 |
+| C4 (S5) | 2,191 | 2,245 | 2,150 | 2,195.3 | 95 | 3.31 |
+
+- The C4 rerun is level with S5 (mean 2,187.7 vs 2,195.3).
+- Paired against MWPM, every run is significantly worse (fixed / newly wrong: C4 166 / 1,697, 174 / 1,714, 182 / 1,682; ZXG 195 / 1,907, 180 / 1,519, 205 / 1,881; shuffled 183 / 1,848, 176 / 1,666, 179 / 1,728; every p below 1e-260).
+- Zero-fired shots: 15,307; 0 true and 0 predicted flips for every run.
+
+**Decision rule**
+- **ZXG vs C4: no decision.** ZXG's mean is 52.0 errors higher. ZXG seed 1 (2,003) is the best of the nine runs, but seeds 0 and 2 are worse than every C4 run. The gap is below both ranges (40 and 373).
+- **Shuffled vs C4: no decision.** Gap 44.3, below the shuffled range (175).
+- **ZXG vs shuffled: no decision.** Gap 7.7; the runs interleave.
+- **Same-seed paired McNemar** (reported, not decisive; fixed = first wrong & second right). It goes both ways across seeds:
+
+| Second vs first | Seed 0 | Seed 1 | Seed 2 |
+|---|---|---|---|
+| ZXG vs C4 | 392 / 573, p = 6.2e-9 | 509 / 308, p = 2.0e-12 | 473 / 649, p = 1.7e-7 |
+| Shuffled vs C4 | 406 / 540, p = 1.5e-5 | 398 / 348, p = 0.073 | 332 / 381, p = 0.072 |
+| ZXG vs shuffled | 488 / 535, p = 0.15 | 402 / 251, p = 3.7e-9 | 448 / 575, p = 8.0e-5 |
+
+**Link gates (test split, mean per layer, layers 1 to 4)**
+
+| Run | Seed | All linked nodes | Linked nodes that fired |
+|---|---|---|---|
+| ZXG | 0 | 0.053 / 0.120 / 0.283 / 0.523 | 0.001 / 0.003 / 0.814 / 0.052 |
+| ZXG | 1 | 0.260 / 0.279 / 0.544 / 0.312 | 0.011 / 0.011 / 0.052 / 0.223 |
+| ZXG | 2 | 0.156 / 0.053 / 0.471 / 0.111 | 0.005 / 0.001 / 0.228 / 0.900 |
+| Shuffled | 0 | 0.050 / 0.064 / 0.335 / 0.502 | 0.001 / 0.033 / 0.233 / 0.093 |
+| Shuffled | 1 | 0.079 / 0.115 / 0.199 / 0.473 | 0.001 / 0.085 / 0.073 / 0.510 |
+| Shuffled | 2 | 0.126 / 0.025 / 0.375 / 0.342 | 0.001 / 0.004 / 0.158 / 0.634 |
+
+- In layers 1 and 2 the gate at fired linked nodes is nearly closed (0.001 to 0.085) in all six runs, true and shuffled links alike.
+- In layers 3 and 4 it varies by seed (0.05 to 0.90), again with no pattern that separates true from shuffled links.
+
+**Primary test set (7,500 shots, MWPM 36 errors, correlated matching 21)**
+
+| Run | Seed 0 | Seed 1 | Seed 2 |
+|---|---|---|---|
+| C4 | 77 | 76 | 83 |
+| ZXG | 82 | 77 | 82 |
+| Shuffled | 80 | 82 | 78 |
+
+- All worse than MWPM (p between 1.3e-8 and 2.8e-7).
+
+**Training**
+
+| Run | Seed | best_epoch (of 60) | Epoch-1 val loss | Best val loss (train loss at that epoch) | Val spikes (>1.3x best so far) | s / epoch |
+|---|---|---|---|---|---|---|
+| C4 | 0 / 1 / 2 | 50 / 59 / 52 | 0.781 / 0.618 / 0.590 | 0.0327 (0.0318) / 0.0312 (0.0256) / 0.0335 (0.0299) | 11 / 9 / 15, 16, 32 | 11.9 / 12.0 / 12.0 |
+| ZXG | 0 / 1 / 2 | 56 / 53 / 54 | 0.580 / 0.581 / 0.422 | 0.0334 (0.0305) / 0.0306 (0.0266) / 0.0352 (0.0350) | 3, 7 / 3, 4, 10 / 4 | 18.2 / 18.1 / 18.1 |
+| Shuffled | 0 / 1 / 2 | 49 / 47 / 53 | 0.874 / 0.556 / 0.858 | 0.0337 (0.0307) / 0.0312 (0.0286) / 0.0327 (0.0326) | 4 / 5 / 3, 6, 9 | 18.1 / 18.1 / 18.2 |
+
+- All runs ran the full 60 epochs; none failed.
+- The links cost 1.52x per epoch on the T4 (CPU: 1.49x). GNN inference on the big test: 30.8 to 31.5 s (C4), 47.7 to 48.1 s (ZXG and shuffled).
+
+## Interpretation (Phase 3, S12)
+- **No effect of the fault links at 35k (data).** ZXG is not distinguishable from C4 or from the shuffled control. The ZXG vs shuffled gap (7.7) is the comparison that isolates the fault structure, and it is nothing.
+- **The gates do not separate true from shuffled links (data).** Both kinds are shut at fired nodes in the first two layers and used erratically in the last two. Nothing in the gates suggests the model reads the fault structure.
+- **The links add spread (data):** ranges of 373 (ZXG) and 175 (shuffled) against 40 for C4. With this spread, three seeds cannot resolve an effect of about 50 errors in either direction.
+- **Hypotheses, not tested:**
+  - 35k may be too little data for the model to learn which links matter; at 35k the training set limits every arm (C4 2,188 here, 864 with fresh data at 300k in S4). Sessions B and C (ZXG and shuffled, 300k fresh, against S4 C4 + fresh 864.0) test this.
+  - Closing the gate at fired nodes in layers 1 and 2 may be the model suppressing a message that is noisy early, before node states carry enough context.
+- **Next:** sessions B and C. If ZXG vs shuffled is still no decision at 300k fresh, drop the arm.
+
+## Phase 3, S13 (ZX-gated links with fresh data: ZXG and the shuffled control, 300k shots per epoch)
+- **Date:** 2026-12-11
+- **Where:** Kaggle, GPU (T4), torch 2.11.0+cu130, torch_geometric 2.8.1, stim 1.16.0, PyMatching 2.4.0. Two notebooks run as committed versions at the same time: shuffled started 13:01 UTC, ZXG 13:30 UTC.
+- **Commit:** 5fb2797 (clean) for both.
+- **Purpose:** the real test of the ZX-gated links (S12 describes the arm and the control). At 35k (S12) the training set limits every arm; here each epoch sees 300,000 new shots, as S4's C4 + fresh. Stop rule written in S12: if ZXG vs shuffled is still no decision, drop the arm.
+- **Commands:** the S4 C4_fresh_v2 command with the link flags:
+  - ZXG: `python qec_run.py --d 5 --p 0.003 --shots 50000 --split-seed 12345 --train-shots 300000 --fresh-train --arms A --seeds 0 1 2 --residual --norm layer --zx-links zx --link-gate --epochs 60 --patience 60 --lr 1e-3 --lr-schedule cosine --lr-min 1e-5 --grad-clip 1.0 --eval-set data/eval_d5_p0.003_seed12347_200k.npz --expect-mwpm-errors 36 --device cuda --outdir /kaggle/working/results/zxg_fresh`
+  - Shuffled: the same with `--zx-links shuffled --outdir /kaggle/working/results/zxg_shuffled_fresh`
+- **Setup:**
+  - Recipe v2. Fresh data as S4: epoch e samples 300,000 shots with seed 13,345,000 + e (13,345,001 to 13,345,060), recorded in `provenance.fresh_train`; the same seeds as S4's C4 + fresh.
+  - Parameters: 79,593 for both (C4 78,821).
+  - The configs differ from S4's C4 + fresh only in `zx_links`, `link_gate` and `outdir`.
+- **Test sets:** the primary set (`--expect-mwpm-errors 36` passed; correlated matching 21). Both runs loaded the stored eval set with all four checks passing, sha256 4b9504da...2772; MWPM 664, correlated matching 475.
+- **Compared against:** S4 C4 + fresh (results/run_20261123T232850Z_d5_p0.003.json): commit ed15ffa, 2026-11-23, the same library versions, fresh-data seeds and eval set, but a different session and commit. ZXG vs shuffled has no such caveat.
+- **Files** (each with a `_weights/` folder of 3 files and a `_bigtest_probs.npz`):
+  - ZXG: results/run_20261211T191514Z_d5_p0.003.json
+  - Shuffled: results/run_20261211T184817Z_d5_p0.003.json
+
+**Big test set (200,000 shots, MWPM 664 errors, correlated matching 475)**
+
+| Run | Seed 0 | Seed 1 | Seed 2 | Mean | Range | Ratio to MWPM | Ratio to corr. matching |
+|---|---|---|---|---|---|---|---|
+| C4 + fresh (S4) | 921 | 823 | 848 | 864.0 | 98 | 1.30 | 1.82 |
+| C4 + ZX links + fresh (ZXG) | 817 | 772 | 769 | 786.0 | 48 | 1.18 | 1.65 |
+| C4 + shuffled links + fresh | 866 | 854 | 918 | 879.3 | 64 | 1.32 | 1.85 |
+
+- ZXG's mean of 786.0 is the lowest GNN result so far (previous lowest: C4 + fresh, 864.0).
+- Paired against MWPM, every run is still significantly worse (fixed / newly wrong: ZXG 241 / 394, 240 / 348, 254 / 359, p = 1.4e-9, 9.7e-6, 2.6e-5; shuffled 166 / 368, 164 / 354, 159 / 413; C4 + fresh 168 / 425, 176 / 335, 159 / 343). ZXG fixes 240 to 254 MWPM errors per seed; C4 and shuffled fix 159 to 176.
+- Zero-fired shots: 15,307; 0 true and 0 predicted flips for every run.
+
+**Decision rule**
+- **ZXG beats shuffled: passes.** The worst ZXG run (817) is below the best shuffled run (854). The mean gap of 93.3 exceeds both ranges (48 and 64).
+- **ZXG vs C4 + fresh: not passed, on the range term only.** Every ZXG run is below every C4 run (817 < 823), but the gap of 78.0 is below C4's range (98, set by its seed 0 at 921).
+- **Shuffled vs C4 + fresh: no decision.** Gap 15.3; the runs interleave.
+- **Same-seed paired McNemar** (reported, not decisive; fixed = first wrong & second right):
+
+| Second vs first | Seed 0 | Seed 1 | Seed 2 |
+|---|---|---|---|
+| ZXG vs shuffled | 264 / 215, p = 0.028 | 241 / 159, p = 4.8e-5 | 348 / 199, p = 1.9e-10 |
+| ZXG vs C4 + fresh | 320 / 216, p = 8.1e-6 | 232 / 181, p = 0.014 | 268 / 189, p = 2.6e-4 |
+| Shuffled vs C4 + fresh | 222 / 167, p = 0.0061 | 149 / 180, p = 0.098 | 152 / 222, p = 3.5e-4 |
+
+**Where the errors fall, by the classical decoders' failures** (analysis chosen after the results; it tests the mechanism stated before the runs, that correlated matching's gain comes from these links)
+- Of the 200,000 shots: MWPM wrong 664, correlated matching wrong 475. K = MWPM wrong and correlated matching right: 350 shots. Both wrong: 314. Correlated matching wrong and MWPM right: 161.
+
+| Run | Seed | Total | On K (of 350) | Both wrong (of 314) | Corr. wrong, MWPM right (of 161) | Elsewhere |
+|---|---|---|---|---|---|---|
+| C4 + fresh | 0 / 1 / 2 | 921 / 823 / 848 | 233 / 228 / 240 | 263 / 260 / 265 | 17 / 17 / 19 | 408 / 318 / 324 |
+| ZXG | 0 / 1 / 2 | 817 / 772 / 769 | 170 / 166 / 157 | 253 / 258 / 253 | 34 / 29 / 29 | 360 / 319 / 330 |
+| Shuffled | 0 / 1 / 2 | 866 / 854 / 918 | 240 / 231 / 239 | 258 / 269 / 266 | 22 / 15 / 23 | 346 / 339 / 390 |
+
+- Mean errors on K: C4 233.7 (67% of K), shuffled 236.7 (68%), ZXG 164.3 (47%). Every ZXG seed (157 to 170) is below every C4 and shuffled seed (228 to 240).
+- ZXG minus shuffled, by region: K -72.3, both wrong -9.7, correlated-matching failures +10.7, elsewhere -22.0 (total -93.3). ZXG minus C4: K -69.3, both wrong -8.0, correlated-matching failures +13.0, elsewhere -13.7 (total -78.0).
+
+**Link gates (test split, mean per layer, layers 1 to 4)**
+
+| Run | Seed | All linked nodes | Linked nodes that fired |
+|---|---|---|---|
+| ZXG | 0 | 0.111 / 0.602 / 0.234 / 0.358 | 0.004 / 0.004 / 0.083 / 0.805 |
+| ZXG | 1 | 0.005 / 0.427 / 0.558 / 0.399 | 0.000 / 0.131 / 0.796 / 0.298 |
+| ZXG | 2 | 0.003 / 0.605 / 0.093 / 0.128 | 0.000 / 0.026 / 0.044 / 0.684 |
+| Shuffled | 0 | 0.003 / 0.114 / 0.377 / 0.409 | 0.000 / 0.005 / 0.080 / 0.207 |
+| Shuffled | 1 | 0.000 / 0.013 / 0.278 / 0.289 | 0.000 / 0.000 / 0.209 / 0.124 |
+| Shuffled | 2 | 0.102 / 0.006 / 0.086 / 0.689 | 0.000 / 0.036 / 0.158 / 0.070 |
+
+- Layer 2, all linked nodes: ZXG 0.43 to 0.61, shuffled 0.006 to 0.11.
+- Layer 4, fired linked nodes: ZXG 0.30 to 0.81, shuffled 0.07 to 0.21.
+- Layer 1 at fired nodes is closed in both (0.004 or less), as at 35k.
+
+**Primary test set (7,500 shots, MWPM 36 errors, correlated matching 21)**
+
+| Run | Seed 0 | Seed 1 | Seed 2 |
+|---|---|---|---|
+| C4 + fresh (S4) | 40 | 30 | 35 |
+| ZXG | 30 | 29 | 31 |
+| Shuffled | 36 | 37 | 36 |
+
+- ZXG has fewer errors than MWPM on every seed, but not significantly (fixed / newly wrong 14 / 8, 15 / 8, 15 / 10; p = 0.29, 0.21, 0.42). Shuffled: p = 1 for every seed.
+
+**Training**
+
+| Run | Seed | best_epoch (of 60) | Epoch-1 val loss | Best val loss (train loss at that epoch) | Val spikes (>1.3x best so far) | s / epoch |
+|---|---|---|---|---|---|---|
+| C4 + fresh (S4) | 0 / 1 / 2 | 60 / 58 / 60 | 0.174 / 0.152 / 0.154 | 0.0150 (0.0142) / 0.0136 (0.0139) / 0.0130 (0.0135) | none / 7 / none | 74.8 / 74.7 / 74.7 |
+| ZXG | 0 / 1 / 2 | 54 / 53 / 58 | 0.143 / 0.158 / 0.341 | 0.0131 (0.0134) / 0.0148 (0.0136) / 0.0129 (0.0133) | none / none / none | 113.9 / 114.1 / 113.0 |
+| Shuffled | 0 / 1 / 2 | 53 / 58 / 53 | 0.161 / 0.156 / 0.270 | 0.0131 (0.0149) / 0.0143 (0.0145) / 0.0140 (0.0155) | 18 / none / 7 | 114.5 / 114.3 / 114.3 |
+
+- All runs ran the full 60 epochs; none failed. Epoch-1 gradient norm max: ZXG 1,721 / 2,012 / 2,583; shuffled 1,682 / 1,985 / 2,576 (C4 + fresh 2,252 / 2,381 / 2,217).
+- The links cost 1.52x per epoch, as at 35k; each run took about 5.7 h. GNN inference on the big test: 45.7 to 46.5 s (ZXG), 47.4 to 48.4 s (shuffled), 29.7 to 30.8 s (C4 + fresh).
+- Best val loss does not order the runs as the big test does (ZXG seed 1 has the highest best val loss of the ZXG runs and the second-lowest big-test count).
+
+## Interpretation (Phase 3, S13)
+- **The fault structure helps; extra edges do not (data).** ZXG beats the shuffled control by the rule, and shuffled is level with C4. The S12 stop rule does not apply: the arm stays.
+- **The gain is where the hypothesis put it (data, analysis chosen after the results).** Most of ZXG's lead (72 of 93 errors over shuffled) is on the 350 shots that correlated matching fixes over MWPM, 0.18% of the test set. ZXG also makes more of correlated matching's own mistakes (30.7 vs 17.7 to 20.0 of 161), so it moves toward correlated matching's behaviour, not just towards fewer errors.
+- **The gates separate true from shuffled links at 300k fresh (data)**, unlike at 35k: true links stay open in layer 2 and at fired nodes in layer 4, shuffled ones are mostly closed. Layer 1 is closed at fired nodes for both.
+- **Data is what turned the effect on (hypothesis, not a measured curve).** At 35k (S12): no effect and no gate separation. At 300k fresh: both. Two training regimes only.
+- **ZXG vs C4 is unresolved on the range term,** and it compares across sessions and commits. The gap still covers 39% of C4 + fresh's distance to MWPM (78.0 of 200.0 errors). On K, ZXG gets 53% right against 33% for C4; correlated matching gets all of K right by definition.
+- **Still behind both classical decoders** on the big test (1.18x MWPM, 1.65x correlated matching).
+- **Next:**
+  - C4 + fresh rerun at 5fb2797, ideally with seeds 3 4 5 as well: a same-commit reference, and enough runs to settle the range term against C4 (about 3.7 h per 3 seeds).
+  - d=7 (1,224 links, correlated matching 155 vs MWPM 295): whether the gain grows with the share of correlated faults.
+  - Hypothesis, not tested: whether the gate is needed (`--zx-links zx` without `--link-gate`).
