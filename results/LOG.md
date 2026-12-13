@@ -1719,3 +1719,157 @@ The ZX vs Raw rows go in both directions across seeds, which is what run-to-run 
 - Analysis command:
   `.venv/Scripts/python analysis/zxg_compare_multi.py C4=<c4_s012 json>+<c4_s345 json> ZXG=results/run_20261211T191514Z_d5_p0.003.json+<zxg_s345 json> SHUF=results/run_20261211T184817Z_d5_p0.003.json`
   SHUF (S13, seeds 0 to 2) is included for reference only; S14 decides nothing about it.
+
+## Phase 3, S14 results (ZXG vs C4 with fresh data, same commit, 6 runs each)
+- **Date:** runs 2026-12-12 to 2026-12-13; analysed 2026-12-13, after all runs were in, with the rule written above before any run started.
+- **Where:** Kaggle, GPU (T4), torch 2.11.0+cu130, torch_geometric 2.8.1, stim 1.16.0, PyMatching 2.4.0 (the same versions and platform as S13). Two notebooks run as committed versions at the same time:
+  - C4: seeds 0 1 2 started 20:29 UTC, seeds 3 4 5 started 00:15 UTC, last JSON written 04:01 UTC (7.5 h).
+  - ZXG: seeds 3 4 5 started 20:29 UTC, JSON written 02:06 UTC (5.6 h).
+- **Commit:** 5fb2797 (clean) for all runs.
+- **Commands:** as written in the S14 rule above. The configs differ from S13's ZXG only in `zx_links`, `link_gate`, `seeds` and `outdir`, and from S4's C4 + fresh only in `outdir` (and `zx_links` none, `link_gate` false, keys S4 did not have). The fresh-data seeds are the same in every run (13,345,001 to 13,345,060).
+- **Checks (all passed, as listed in the rule):** 5fb2797 clean in provenance; all four eval-set checks pass, sha256 4b9504da...2772, MWPM 664; `--expect-mwpm-errors 36` passed; every run ran 60 epochs; parameters C4 78,821, ZXG 79,593; no failed run. The library versions equal S13's, so the pooled ZXG seeds 0 to 2 carry no version caveat.
+- **Files** (each with a `_weights/` folder of 3 files and a `_bigtest_probs.npz`):
+  - C4 seeds 0 1 2: results/run_20261213T001505Z_d5_p0.003.json
+  - C4 seeds 3 4 5: results/run_20261213T040114Z_d5_p0.003.json
+  - ZXG seeds 3 4 5: results/run_20261213T020632Z_d5_p0.003.json
+  - ZXG seeds 0 1 2 (S13): results/run_20261211T191514Z_d5_p0.003.json
+- **Analysis:** `.venv/Scripts/python analysis/zxg_compare_multi.py C4=results/run_20261213T001505Z_d5_p0.003.json+results/run_20261213T040114Z_d5_p0.003.json ZXG=results/run_20261211T191514Z_d5_p0.003.json+results/run_20261213T020632Z_d5_p0.003.json SHUF=results/run_20261211T184817Z_d5_p0.003.json`
+
+**Big test set (200,000 shots, MWPM 664 errors, correlated matching 475)**
+
+| Run | Seed 0 | Seed 1 | Seed 2 | Seed 3 | Seed 4 | Seed 5 | Mean | Range | Ratio to MWPM | Ratio to corr. matching |
+|---|---|---|---|---|---|---|---|---|---|---|
+| C4 + fresh (5fb2797) | 878 | 867 | 846 | 864 | 888 | 917 | 876.7 | 71 | 1.32 | 1.85 |
+| ZXG | 817 | 772 | 769 | 816 | 836 | 823 | 805.5 | 67 | 1.21 | 1.70 |
+| Shuffled (S13, reference only) | 866 | 854 | 918 | | | | 879.3 | 64 | 1.32 | 1.85 |
+
+- Paired against MWPM, every run is still significantly worse (fixed / newly wrong: C4 155 / 369 to 171 / 371, p from 4.7e-16 to 7.5e-26; ZXG 220 / 372 to 254 / 359, p from 2.6e-5 to 4.1e-11). ZXG fixes 220 to 254 MWPM errors per seed; C4 fixes 155 to 171.
+- Zero-fired shots: 15,307; 0 true and 0 predicted flips for every run.
+
+**Primary rule: ZXG beats C4, passes.**
+- The worst ZXG run (836) is below the best C4 run (846).
+- The mean gap of 71.2 exceeds both ranges (C4 71, ZXG 67).
+- Pre-registered outcome 1. Both terms pass narrowly: the runs are 10 errors apart, and the gap clears C4's range by 0.2.
+
+**Secondary (reported, not decisive)**
+- One-sided exact Mann-Whitney, 6 vs 6 runs: p = 0.0011 (complete separation, the smallest p possible).
+- Same-seed exact McNemar, ZXG vs C4 (fixed = C4 wrong & ZXG right / newly wrong): ZXG is better on every seed.
+
+| Seed 0 | Seed 1 | Seed 2 | Seed 3 | Seed 4 | Seed 5 |
+|---|---|---|---|---|---|
+| 272 / 211, p = 0.0063 | 269 / 174, p = 7.4e-6 | 278 / 201, p = 5.0e-4 | 212 / 164, p = 0.015 | 292 / 240, p = 0.027 | 346 / 252, p = 1.4e-4 |
+
+- C4 vs shuffled (6 vs 3 runs, reference only): gap 2.7, no decision. With a same-commit C4, extra edges in the wrong places still do nothing.
+
+**Where the errors fall** (the S13 regions: K = MWPM wrong and correlated matching right, 350 shots; both wrong, 314; correlated matching wrong and MWPM right, 161)
+
+| Run | Seeds 0 to 5 on K (of 350) | Mean on K | Both wrong (mean, of 314) | Corr. wrong, MWPM right (mean, of 161) | Elsewhere (mean) |
+|---|---|---|---|---|---|
+| C4 | 244 / 228 / 234 / 227 / 239 / 227 | 233.2 (67% of K) | 266.7 | 16.7 | 360.2 |
+| ZXG | 170 / 166 / 157 / 180 / 156 / 169 | 166.3 (48% of K) | 255.7 | 31.7 | 351.8 |
+
+- ZXG minus C4, by region: K -66.8, both wrong -11.0, correlated-matching failures +15.0, elsewhere -8.3 (total -71.2). 94% of the gap is on K.
+- Every ZXG seed on K (156 to 180) is below every C4 seed (227 to 244).
+
+**Primary test set (7,500 shots, MWPM 36 errors, correlated matching 21)**
+
+| Run | Seed 0 | Seed 1 | Seed 2 | Seed 3 | Seed 4 | Seed 5 |
+|---|---|---|---|---|---|---|
+| C4 | 36 | 34 | 35 | 33 | 39 | 42 |
+| ZXG | 30 | 29 | 31 | 31 | 33 | 27 |
+
+**Training**
+
+| Run | Seed | best_epoch (of 60) | Epoch-1 val loss | Best val loss (train loss at that epoch) | s / epoch |
+|---|---|---|---|---|---|
+| C4 | 0 / 1 / 2 | 60 / 53 / 60 | 0.159 / 0.143 / 0.170 | 0.0140 (0.0141) / 0.0143 (0.0149) / 0.0138 (0.0135) | 74.4 / 74.3 / 74.3 |
+| C4 | 3 / 4 / 5 | 53 / 53 / 53 | 0.143 / 0.221 / 0.328 | 0.0141 (0.0145) / 0.0143 (0.0151) / 0.0149 (0.0160) | 74.4 / 74.4 / 74.4 |
+| ZXG | 3 / 4 / 5 | 58 / 45 / 57 | 0.263 / 0.158 / 0.167 | 0.0140 (0.0135) / 0.0129 (0.0142) / 0.0139 (0.0129) | 111.0 / 111.0 / 110.8 |
+
+- ZXG seeds 0 to 2: see S13. No run had a val spike (more than 1.3x the best so far). Epoch-1 gradient norm max: C4 2,135 to 2,383; ZXG seeds 3 to 5 2,140 to 2,374.
+- GNN inference on the big test: C4 29.9 to 30.8 s, ZXG seeds 3 to 5 45.3 to 47.8 s.
+
+**Link gates, ZXG seeds 3 to 5 (test split, mean per layer, layers 1 to 4)**
+
+| Seed | All linked nodes | Linked nodes that fired |
+|---|---|---|
+| 3 | 0.006 / 0.605 / 0.035 / 0.704 | 0.000 / 0.001 / 0.024 / 0.364 |
+| 4 | 0.028 / 0.622 / 0.089 / 0.634 | 0.000 / 0.189 / 0.712 / 0.070 |
+| 5 | 0.000 / 0.587 / 0.081 / 0.815 | 0.000 / 0.082 / 0.548 / 0.167 |
+
+- Layer 2, all linked nodes: 0.59 to 0.62 (S13 seeds: 0.43 to 0.61). Layer 1 is closed at fired nodes in all six seeds.
+- At fired linked nodes, the open layer varies by seed (layer 3 for seeds 1, 4 and 5, layer 4 for seeds 0, 2 and 3). The largest of layers 3 and 4 is 0.36 to 0.81 across the six seeds (shuffled, S13: 0.21 or less).
+
+## Interpretation (Phase 3, S14)
+- **The ZX links beat C4 (data, pre-registered).** Same commit, versions and fresh data, 6 runs each. The primary rule passes narrowly; every secondary measure agrees (Mann-Whitney p = 0.0011, McNemar in ZXG's favour on all six seeds).
+- **The gain is where the mechanism puts it (data).** 66.8 of the 71.2-error gap is on K, the shots where correlated matching beats MWPM. Outside K the two are within 4.3 errors. ZXG also makes more of correlated matching's own mistakes (31.7 vs 16.7 of 161), as in S13: it moves toward correlated matching's behaviour.
+- **The S13 cross-commit comparison was not misleading.** The same-commit C4 (876.7, range 846 to 917) is in line with S4's C4 + fresh (864.0, range 823 to 921).
+- **Where the links come from.** The runs read the links from Stim's non-decomposed DEM (graph_variants.zx_link_pairs). pauli_webs.py (written 2026-12-12) derives the same links from Pauli webs with SpiderTrace's pushing rules; tests/test_pauli_webs.py checks they are identical at d=3 and d=5. So the result holds for links derived with SpiderTrace.
+- **Still behind both classical decoders** (1.21x MWPM, 1.70x correlated matching).
+- **Next (as decided in the rule):**
+  - Gate ablation: `--zx-links zx` without `--link-gate`. To compare against ZXG under the same rule it needs 6 seeds (about 11.4 h; two notebooks). Write its rule first.
+  - d=7 (1,224 links; correlated matching 155 vs MWPM 295): whether the gain grows with the share of correlated faults. Time one epoch first.
+  - Hypothesis, not tested: a factor-graph input with one node per error mechanism (the full DEM, hyperedges included; 1,101 of 1,677 mechanisms at d=5 flip 3 or 4 detectors).
+
+## Phase 3, S15 (pre-registered: training length, and does the final model reach MWPM at d=5?)
+- **Written:** 2026-12-13, before any S15 run started. Nothing below is changed after the runs.
+- **Question:** does training the final model (ZXG: C4 + gated ZX links, 300k fresh shots per epoch) for longer reduce its big-test errors, and does it reach MWPM's 664 at d=5?
+- **Why:**
+  - In the six 60-epoch ZXG runs (S13 + S14), the last-epoch training loss (0.0126 to 0.0131) is about the validation loss (0.0129 to 0.0148), and best epochs are 45 to 58 of 60. The model is not overfitting the fresh data; it looks limited by training length or size.
+  - At d=3, C4 at 100k fixed graphs is already nominally below MWPM (S8: 1,289.7 vs 1,327, significant in 1 of 3 runs). At d=5 the final model is 1.21x MWPM.
+  - The fixed-set trend line (S6, -568 errors per e-fold of data) cannot be extended past 300k: from 300k to 1M it would predict about 290 errors, below correlated matching. The curve beyond 60 epochs has to be measured.
+- **Runs** (all commit 5fb2797 clean, Kaggle GPU (T4), the S14 ZXG command with only `--epochs E --patience E` changed, `--eval-set data/eval_d5_p0.003_seed12347_200k.npz --expect-mwpm-errors 36`):
+  - **E = 20, seeds 0 1 2 (new).** Notebook 1, first invocation (`--outdir .../s15_e20`).
+  - **E = 180, seed 0 (new).** Notebook 1, second invocation (`.../s15_e180_s0`).
+  - **E = 180, seed 1 (new).** Notebook 2 (`.../s15_e180_s1`).
+  - **E = 180, seed 2 (new).** Notebook 3 (`.../s15_e180_s2`).
+  - **E = 60, seeds 0 to 5 (reused):** S13 results/run_20261211T191514Z_d5_p0.003.json and S14 results/run_20261213T020632Z_d5_p0.003.json. Same commit and command.
+  - Each length is a complete cosine schedule (1e-3 to 1e-5 over E epochs), not a checkpoint of a longer run. The fresh-data seed schedule is base + e, so every length sees the same shots in its first epochs: 6M, 18M and 54M distinct training shots in total.
+- **Expected cost:** about 112 s per epoch: E = 20 about 40 min per seed, E = 180 about 5.7 h per seed; about 19.5 GPU hours in total. Notebook 1 about 8 h, notebooks 2 and 3 about 5.8 h each.
+
+**Rule 1: longer vs shorter (primary rule, unchanged)**
+- E = 180 beats E = 60 when every trained 180 run has fewer big-test errors than every trained 60 run AND the mean gap exceeds the range of both. The same rule with the names swapped decides whether 60 beats 180.
+- E = 60 vs E = 20 is decided the same way and reported; it is the expected direction and is not the question.
+
+**Rule 2: reaching MWPM (applied to each length)**
+- A length PASSES MWPM when every trained run has fewer than 664 big-test errors, the gap (664 minus the mean) exceeds that length's range, AND in every run the stored exact McNemar test against MWPM favours the GNN (more shots GNN-right/MWPM-wrong than the reverse) with two-sided p < 0.05.
+- MWPM is AHEAD when every run has more than 664 errors and the gap exceeds the range. Anything else is LEVEL (not decided).
+- This is stricter than the d=3 statement in S8, where only 1 of 3 runs was significant.
+
+**Rule 3: the shape (descriptive, decides nothing)**
+- Slope between consecutive lengths, in errors per e-fold of epochs: (mean_b - mean_a) / ln(E_b / E_a).
+- FLATTENING when the 60 to 180 slope is less than half the size of the 20 to 60 slope.
+- If the 60 to 180 slope is negative and the 180 mean is still above 664, the projected length to reach MWPM is 180 x exp((mean_180 - 664) / |slope|). Reported as a projection, not a result.
+
+**Failed runs**
+- As in S14: a run with more than 6,640 big-test errors (10x MWPM) counts as failed, is reported separately, and the rules use the trained runs. If a length has fewer than 3 trained runs, replacement seed 3 is run for that length before anything is decided.
+
+**Secondary (reported, not decisive)**
+- One-sided exact Mann-Whitney on the run counts (3 vs 6 runs: complete separation gives p = 1/84 = 0.012).
+- Same-seed McNemar 180 vs 60 on seeds 0 1 2.
+- Errors on K (the 350 shots correlated matching fixes) and on the 123 blind-spot shots, computed as in S14.
+- Best epochs, last-epoch training and validation loss, seconds per epoch.
+
+**Expectation (written before the runs; not a rule)**
+- E = 180 beats E = 60: training loss is about validation loss at 60 epochs and best epochs sit near the end.
+- E = 180 does not reach MWPM: that needs about 142 fewer errors than at 60 epochs.
+
+**Outcomes, decided in advance**
+1. **180 beats 60 and passes MWPM:** claim "the final GNN reaches MWPM at d=5 with 3x the training length (54M distinct shots)". Next: the same length at d=7.
+2. **180 beats 60, MWPM still ahead or level:** report the gap and the rule 3 projection. Next: if not flattening, E = 540 (3 runs, about 17 h each, `--resume` across two sessions); if flattening, model size at E = 180 (depth 8, which the code supports; width needs a new `--hidden` option).
+3. **No decision, 180 vs 60:** training length is not what limits the model at this size. Next: model size at E = 60 (depth 8; width).
+4. **60 beats 180:** reported as found. Not expected with fresh data; the first suspect is the stretched learning-rate schedule.
+- In every outcome, no seeds are added to S15 after looking at the results.
+
+**Procedure**
+- No analysis until all 6 new runs are in.
+- Checks before the rules are applied:
+  - provenance shows 5fb2797 clean;
+  - all four eval-set checks pass, and `--expect-mwpm-errors 36` passes;
+  - every run reaches its E (20 or 180) epochs;
+  - parameters are 79,593 (ZXG);
+  - the recorded fresh-data seed schedule has E entries, and its first 60 equal S14's;
+  - library versions equal S14's; if not, that is stated as a caveat on the reused 60-epoch runs.
+- Analysis commands (same arguments for both):
+  - Rule 1 and the secondary run tests: `.venv/Scripts/python analysis/zxg_compare_multi.py E20=<e20 json> E60=results/run_20261211T191514Z_d5_p0.003.json+results/run_20261213T020632Z_d5_p0.003.json E180=<e180_s0 json>+<e180_s1 json>+<e180_s2 json>`
+  - Rules 2 and 3: `.venv/Scripts/python analysis/s15_mwpm_and_shape.py` with the same three arguments.
