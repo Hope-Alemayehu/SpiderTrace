@@ -1873,3 +1873,90 @@ The ZX vs Raw rows go in both directions across seeds, which is what run-to-run 
 - Analysis commands (same arguments for both):
   - Rule 1 and the secondary run tests: `.venv/Scripts/python analysis/zxg_compare_multi.py E20=<e20 json> E60=results/run_20261211T191514Z_d5_p0.003.json+results/run_20261213T020632Z_d5_p0.003.json E180=<e180_s0 json>+<e180_s1 json>+<e180_s2 json>`
   - Rules 2 and 3: `.venv/Scripts/python analysis/s15_mwpm_and_shape.py` with the same three arguments.
+
+## Phase 3, S15 results (training length 20 / 60 / 180 epochs; does the final model reach MWPM at d=5?)
+- **Date:** runs 2026-12-13 to 2026-12-14; analysed 2026-12-14, after all 6 new runs were in, with the rules written above before any run started.
+- **Where:** Kaggle, GPU (T4), torch 2.11.0+cu130, torch_geometric 2.8.1, stim 1.16.0, PyMatching 2.4.0 (the same versions as S13 and S14, so the reused 60-epoch runs carry no version caveat). Three notebooks, run as committed versions; at most two at the same time.
+- **Commit:** 5fb2797 (clean) for all runs.
+- **Commands:** as written in the S15 rule above (the S14 ZXG command with `--epochs E --patience E`).
+- **Checks (all passed, as listed in the rule):**
+  - 5fb2797 clean in provenance;
+  - all four eval-set checks pass, sha256 4b9504da...2772, MWPM 664; `--expect-mwpm-errors 36` passed;
+  - every run reached its E (20 or 180 epochs);
+  - parameters 79,593 in every run;
+  - the fresh-data seed schedule has E entries (13,345,001 onward), and its first min(E, 60) entries equal S14's;
+  - no failed run.
+- **Files** (each with a `_weights/` folder and a `_bigtest_probs.npz`):
+  - E = 20, seeds 0 1 2: results/run_20261213T192903Z_d5_p0.003.json
+  - E = 180, seed 0: results/run_20261214T011003Z_d5_p0.003.json
+  - E = 180, seed 1: results/run_20261213T232033Z_d5_p0.003.json
+  - E = 180, seed 2: results/run_20261214T132612Z_d5_p0.003.json
+  - E = 60 (reused): S13 results/run_20261211T191514Z_d5_p0.003.json, S14 results/run_20261213T020632Z_d5_p0.003.json
+- **Analysis:** the two commands in the rule above, with E20, E60 and E180 set to these files.
+
+**Big test set (200,000 shots, MWPM 664 errors, correlated matching 475)**
+
+| Length | Seeds | Errors per seed | Mean | Range | Ratio to MWPM | Ratio to corr. matching |
+|---|---|---|---|---|---|---|
+| E = 20 | 0 1 2 | 1,106 / 1,192 / 1,254 | 1,184.0 | 148 | 1.78 | 2.49 |
+| E = 60 (S13 + S14) | 0 to 5 | 817 / 772 / 769 / 816 / 836 / 823 | 805.5 | 67 | 1.21 | 1.70 |
+| E = 180 | 0 1 2 | 634 / 622 / 672 | 642.7 | 50 | 0.97 | 1.35 |
+
+**Rule 1: longer vs shorter (primary)**
+- **E = 180 beats E = 60, passes.** The worst 180 run (672) is below the best 60 run (769), 97 errors apart. The mean gap of 162.8 exceeds both ranges (60: 67, 180: 50).
+- E = 60 beats E = 20, passes (gap 378.5; ranges 148 and 67). E = 180 beats E = 20, passes (gap 541.3).
+
+**Rule 2: reaching MWPM**
+- **E = 180: LEVEL (not decided).** Two runs are below 664 and one above (672); the mean is 21.3 below MWPM, less than the range (50); McNemar against MWPM (fixed = MWPM wrong & GNN right / newly wrong) does not favour the GNN significantly in any run: seed 0 275 / 245, p = 0.20; seed 1 290 / 248, p = 0.077; seed 2 289 / 297, p = 0.77.
+- E = 20 and E = 60: MWPM AHEAD.
+- Against correlated matching, every 180 run is still significantly worse (seed 0 193 / 352, p = 9.4e-12; seed 1 191 / 338, p = 1.7e-10; seed 2 192 / 389, p = 2.2e-16).
+
+**Rule 3: the shape (descriptive)**
+- 20 to 60 epochs: -378.5 errors, -344.5 per e-fold of epochs.
+- 60 to 180 epochs: -162.8 errors, -148.2 per e-fold of epochs.
+- **FLATTENING:** 148.2 is less than half of 344.5 (172.3). The projection to MWPM does not apply (the 180 mean is already below 664).
+
+**Pre-registered outcome: 2** (180 beats 60; MWPM level). The rule's next step for "flattening": model size at E = 180 (depth 8, which the code supports; width needs a new `--hidden` option).
+
+**Secondary (reported, not decisive)**
+- One-sided exact Mann-Whitney: 180 vs 60 (3 vs 6 runs) p = 0.0119, complete separation; 60 vs 20 p = 0.0119; 180 vs 20 (3 vs 3) p = 0.05.
+- Same-seed exact McNemar, 180 vs 60 (fixed = 60 wrong & 180 right / newly wrong): 180 is better on every seed.
+
+| Seed 0 | Seed 1 | Seed 2 |
+|---|---|---|
+| 307 / 124, p = 5.4e-19 | 274 / 124, p = 4.1e-14 | 255 / 158, p = 2.1e-6 |
+
+**Where the errors fall** (the S13 regions: K = MWPM wrong and correlated matching right, 350 shots; both wrong, 314; correlated matching wrong and MWPM right, 161; elsewhere = both classical decoders right. Blind spot = the 123 shots that all six 60-epoch runs get wrong and both classical decoders get right, a subset of "elsewhere")
+
+| Length | K, per seed (of 350) | K mean | Both wrong (mean, of 314) | Corr. wrong, MWPM right (mean, of 161) | Elsewhere (mean) | Blind spot (per seed, of 123) |
+|---|---|---|---|---|---|---|
+| E = 20 | 186 / 198 / 201 | 195.0 | 260.0 | 32.7 | 696.3 | 114 / 113 / 110 |
+| E = 60 | 170 / 166 / 157 / 180 / 156 / 169 | 166.3 | 255.7 | 31.7 | 351.8 | 123 in every run (by construction) |
+| E = 180 | 143 / 129 / 126 | 132.7 | 246.7 | 36.3 | 227.0 | 90 / 91 / 93 |
+
+- 180 minus 60, by region: K -33.6, both wrong -9.0, correlated-matching failures +4.6, elsewhere -124.8 (total -162.8). 77% of the gain is on shots both classical decoders get right; 21% is on K.
+- Blind spot: the 60-epoch numbers are selected to be 123, so the 180-epoch drop (to 90 to 93) is partly selection. The 20-epoch runs, which were not used to choose the set, get 110 to 114 of them wrong.
+
+**Primary test set (7,500 shots, MWPM 36 errors, correlated matching 21)**
+
+| Length | Seed 0 | Seed 1 | Seed 2 |
+|---|---|---|---|
+| E = 20 | 45 | 50 | 51 |
+| E = 180 | 25 | 24 | 27 |
+
+**Training**
+
+| Length | Seed | best_epoch (of E) | Epoch-1 val loss | Best val loss | Last-epoch train / val loss | s / epoch |
+|---|---|---|---|---|---|---|
+| E = 20 | 0 / 1 / 2 | 20 / 18 / 19 | 0.141 / 0.154 / 0.165 | 0.0172 / 0.0186 / 0.0180 | 0.0193 / 0.0172; 0.0197 / 0.0188; 0.0197 / 0.0181 | 113.1 / 113.4 / 113.3 |
+| E = 180 | 0 / 1 / 2 | 167 / 165 / 167 | 0.162 / 0.151 / 0.140 | 0.0106 / 0.0102 / 0.0112 | 0.0108 / 0.0107; 0.0103 / 0.0102; 0.0115 / 0.0114 | 112.8 / 113.6 / 112.7 |
+
+- At 180 epochs the last-epoch training loss equals the validation loss to within 0.0002, and the best epoch is 165 to 167 of 180: no overfitting, with 54M distinct training shots.
+- GPU time: about 1.9 h for E = 20 (3 seeds) and 5.6 to 5.7 h per E = 180 seed; about 19 h in total, as expected.
+
+## Interpretation (Phase 3, S15)
+- **Training length was the main limit at 60 epochs (data, pre-registered).** Three times the epochs (and distinct shots) cut 162.8 errors, every 180 run below every 60 run, McNemar in favour on every seed. This is a larger step than the ZX links (71.2).
+- **The final model is level with MWPM at d=5 (data, pre-registered), not better.** Mean 642.7 vs 664; two of three runs are nominally below MWPM, but no run is significantly better and one is above. The expectation written before the runs ("does not reach MWPM") was too pessimistic: the 142 errors needed were exceeded by the mean, but not by the rule.
+- **The gain is mostly not where the links act.** 124.8 of the 162.8 fewer errors are on shots both classical decoders get right (the GNN's own mistakes), and 33.6 on K. Longer training mostly removes GNN-specific errors; the links mostly removed errors on correlated faults (S14). Correlated matching remains clearly ahead (1.35x).
+- **Diminishing returns (rule 3, descriptive).** The slope per e-fold of epochs fell from 344.5 to 148.2. Another 3x (540 epochs, about 17 h per seed) would, at a slope that keeps halving, give roughly 70 fewer errors; not measured.
+- **Next (as decided in the rule, outcome 2, flattening):** model size at E = 180: depth 8 first (no code change), then width (needs a `--hidden` option). Write the rule first. Claims stay "level with MWPM"; "beats MWPM" needs a new pre-registered test.
