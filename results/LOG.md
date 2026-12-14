@@ -1960,3 +1960,31 @@ The ZX vs Raw rows go in both directions across seeds, which is what run-to-run 
 - **The gain is mostly not where the links act.** 124.8 of the 162.8 fewer errors are on shots both classical decoders get right (the GNN's own mistakes), and 33.6 on K. Longer training mostly removes GNN-specific errors; the links mostly removed errors on correlated faults (S14). Correlated matching remains clearly ahead (1.35x).
 - **Diminishing returns (rule 3, descriptive).** The slope per e-fold of epochs fell from 344.5 to 148.2. Another 3x (540 epochs, about 17 h per seed) would, at a slope that keeps halving, give roughly 70 fewer errors; not measured.
 - **Next (as decided in the rule, outcome 2, flattening):** model size at E = 180: depth 8 first (no code change), then width (needs a `--hidden` option). Write the rule first. Claims stay "level with MWPM"; "beats MWPM" needs a new pre-registered test.
+
+## Phase 3, OS1 pre-stated (2026-12-14): is the blind spot over-squashing at the boundary node? (exploratory, CPU only)
+
+Context: the proposal feedback asked whether 4 layers cover the whole graph. They do: the d=5 graph's diameter is 4 (gml_final ledger `graph.d5`), so the old "4 layers see 4 hops" explanation of the blind spot (103 shots all 3 final runs get wrong, both MWPM and correlated matching right) is ruled out. The new hypothesis is over-squashing: the one boundary node touches 72 of 120 detectors, and many 4-hop paths exist only through it. Two checks, written before running `analysis/p5_oversquashing.py`. No training; the 3 saved final-model runs (S15, 180 epochs) on CPU. Exploratory: the blind-spot set was chosen from these runs' own errors.
+
+Terms: "hub-dependent pair" = two detectors more than 4 hops apart once the boundary node is removed (or unreachable), on the model's own graph (decoding graph plus ZX links). Controls = shots every final run, MWPM and correlated matching get right, with the same number of fired detectors as a blind-spot shot (5 per blind-spot shot, fixed seed).
+
+- **Check 1 (structure of the shots).** Over-squashing predicts that blind-spot shots have more fired-detector pairs that are hub-dependent, and a larger share of fired detectors next to the boundary node, than controls. Test: one-sided Mann-Whitney, blind spot > controls, p < 0.05, on the number of hub-dependent fired pairs.
+- **Check 2 (the trained models).** Sensitivity S(i, j) = norm of d h_i / d fired_j, where h_i is node i's state after layer 4 (the standard over-squashing measure, Topping et al. 2022). Over-squashing predicts:
+  - (a) at the same hop distance (3 or 4), hub-dependent pairs have lower mean log S than pairs with a local path, in every run;
+  - (b) on hub-dependent fired pairs, mean log S is lower on blind-spot shots than on controls, in every run.
+- **Reading:** supported if check 1 and both parts of check 2 hold; contradicted if check 1 fails and (b) fails; anything else is mixed. The slides follow the outcome: if contradicted or mixed, the blind-spot cause is stated as unexplained or partly explained.
+
+## Phase 3, OS1 results (2026-12-14): the blind spot is not over-squashing at the boundary node
+
+`analysis/p5_oversquashing.py` -> `analysis/phase3_results/p5_oversquashing.json`; CPU, 335 s. Sets: 103 blind-spot shots, 511 controls (5 per blind shot with the same fired count; 12.2 vs 12.1 fired on average), 219 ambiguous. Reloaded models reproduce the stored runs' wrong/right on the first 20 shots; the replica's logits match the model's; finite-difference sensitivities match autograd to 7 digits.
+
+| | Blind spot | Controls | One-sided p (blind > controls) |
+|---|---|---|---|
+| Hub-dependent fired pairs per shot | 4.39 | 5.71 | 0.991 |
+| Share of fired pairs hub-dependent | 0.056 | 0.077 | 0.995 |
+| Share of fired detectors next to the boundary | 0.540 | 0.588 | 0.999 |
+
+- **Check 1 fails, in the opposite direction:** blind-spot shots depend on the boundary node less than controls, and their fired detectors sit more in the interior.
+- **Check 2(a) holds in every run:** at the same hop distance, sensitivity over hub-dependent pairs is lower than over local pairs (log10 gap at 2 / 3 / 4 hops: seed 0 -0.28 / -1.03 / -2.18; seed 1 -0.67 / -1.25 / -2.11; seed 2 -0.42 / -0.67 / -3.82). At 3 hops that is 10.6x, 17.9x and 4.7x lower. The trained models do over-squash through the boundary node.
+- **Check 2(b) fails in every run:** mean log10 S over hub-dependent fired pairs, blind vs controls: -2.52 vs -2.57 (p 0.38), -2.45 vs -2.72 (p 0.96), -2.75 vs -3.64 (p 0.98). Blind-spot shots are not hit harder.
+- **Reading (as pre-stated): contradicted.** The boundary node is a bottleneck in general, but it does not explain the blind spot. Range was already ruled out (diameter 4). The blind spot's cause is open: busy syndromes in the interior of the graph. Candidates not yet tested: capacity (depth 8 or width at 180 epochs, the S15 next step) and data (busy shots are 11% of the training stream).
+- Caveat: mean log sensitivities include exact zeros clipped at 1e-12 (inactive ReLU paths), which pull some means down (seed 2 at 4 hops); the direction is the same at every distance and run.
