@@ -2034,3 +2034,19 @@ Written before any GCN run started. Nothing below is changed after the runs.
 - **Secondary (reported, not decisive):** one-sided exact Mann-Whitney on the run counts (6 vs 3: complete separation gives p = 1/84 = 0.012); same-seed McNemar for seeds 0 to 2; the GCN-vs-MWPM McNemar per run.
 - **Expected:** GIN passes.
 - **Analysis:** `.venv/Scripts/python analysis/zxg_compare_multi.py GIN=results/run_20261211T191514Z_d5_p0.003.json+results/run_20261213T020632Z_d5_p0.003.json GCN=<s0 json>+<s1 json>+<s2 json>`
+
+## Phase 3, NT1 results (2026-12-21): level with MWPM at p=0.002 and p=0.004 by the rule; better at lower noise, worse at higher
+
+`analysis/p6_noise_transfer.py` -> `analysis/phase3_results/p6_noise_transfer.json`; CPU, 71 min. Before anything else, the script reproduced each final run's stored p=0.003 wrong shots exactly (634 / 622 / 672). Both new eval sets pass all four checks (sha256: p=0.002 2f61f76e...317c, p=0.004 077051d8...4b87).
+
+| p | Mean fired detectors | GNN errors (seeds 0 / 1 / 2) | Mean | Range | MWPM | Corr. matching | GNN / MWPM |
+|---|---|---|---|---|---|---|---|
+| 0.002 | 3.48 | 148 / 144 / 176 | 156.0 | 32 | 193 | 137 | 0.81 |
+| 0.003 (trained, S15) | | 634 / 622 / 672 | 642.7 | 50 | 664 | 475 | 0.97 |
+| 0.004 | 6.76 | 1,612 / 1,589 / 1,773 | 1,658.0 | 184 | 1,494 | 1,127 | 1.11 |
+
+- **p=0.002: LEVEL.** Every run is below MWPM and the gap (37) exceeds the range (32), but the third term fails: McNemar favours the GNN in every run, significantly in two (92 fixed / 47 newly wrong, p 1.7e-4; 101 / 52, p 9.2e-5) but not in seed 2 (90 / 73, p 0.21). One run short of PASSES.
+- **p=0.004: LEVEL.** Every run is above MWPM, but the gap (164) is smaller than the range (184), so the AHEAD term fails. Every run is significantly worse than MWPM on its own (547 / 665, p 7.7e-4; 600 / 695, p 0.009; 549 / 828, p 5.6e-14).
+- **Expectation:** right at p=0.002 (LEVEL), wrong at p=0.004 (expected AHEAD; the rule says LEVEL because seed 2 is far from the other two).
+- **Direction:** relative to MWPM, the GNN gets better as noise falls (1.11 -> 0.97 -> 0.81 MWPM from p=0.004 to 0.002). Busier shots are its weak point, as in OS1 and D7. Correlated matching stays best at every p.
+- **Secondary (the training-p graph):** identical to within 1 error at both p (0.004: 1,611 / 1,590 / 1,773). The edge weights are z-scored, and every fault's probability scales with p in this noise model, so the graph barely changes with p. The test probes the model, not the edge features.
