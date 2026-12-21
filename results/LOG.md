@@ -2050,3 +2050,17 @@ Written before any GCN run started. Nothing below is changed after the runs.
 - **Expectation:** right at p=0.002 (LEVEL), wrong at p=0.004 (expected AHEAD; the rule says LEVEL because seed 2 is far from the other two).
 - **Direction:** relative to MWPM, the GNN gets better as noise falls (1.11 -> 0.97 -> 0.81 MWPM from p=0.004 to 0.002). Busier shots are its weak point, as in OS1 and D7. Correlated matching stays best at every p.
 - **Secondary (the training-p graph):** identical to within 1 error at both p (0.004: 1,611 / 1,590 / 1,773). The edge weights are z-scored, and every fault's probability scales with p in this noise model, so the graph barely changes with p. The test probes the model, not the edge features.
+
+## Phase 3, EN1 pre-registered (2026-12-21): does the 3-run ensemble beat MWPM on fresh shots?
+
+Written and committed before the test set was sampled. Nothing below is changed after the run.
+
+- **Why:** on the stored big test set, averaging the 3 final runs' flip probabilities gave 578 errors against MWPM's 664 (290 fixed / 204 newly wrong, p = 1.3e-4; `case.final_prob_average_vs_mwpm`). That was found after the runs, on the set the runs were compared on, so it is a lead, not a result (S15: "beats MWPM" needs a new pre-registered test).
+- **Test set:** 200,000 new d=5, p=0.003 shots, `export_eval_set.py --big-test-seed 20261221`, on this machine: `data/eval_d5_p0.003_seed20261221_200k.npz`. The seed is used by nothing else: training used 12345 (split), 12346 (extra) and 13,345,001 to 13,345,180 (fresh epochs); the big test 12347.
+- **Ensemble (fixed in advance):** the 3 final runs (S15, 180 epochs, seeds 0, 1, 2), weights unchanged. Each gives sigmoid(logit) per shot; the ensemble predicts a flip when the mean of the three is > 0.5. Nothing is tuned on the new shots.
+- **Check before the test:** the same code must reproduce, on the stored set, each run's saved big-test probabilities (max difference below 1e-4) and the 578 ensemble errors; otherwise the script stops.
+- **Primary rule (one comparison):** the ensemble BEATS MWPM when it makes fewer errors than MWPM on the new shots AND the exact two-sided McNemar test against MWPM has p < 0.05 with more shots fixed than newly wrong. MWPM BEATS the ensemble under the same rule with the roles swapped. Anything else: LEVEL.
+- **Secondary (reported, not decisive):** each single run against MWPM (S15 Rule 2 on the 3 runs); the ensemble against correlated matching; the ensemble against its best single run.
+- **Expected:** BEATS MWPM (the stored-set effect was 13% fewer errors at p = 1.3e-4; on fresh shots it may shrink).
+- **Caveat stated now:** the ensemble costs 3x the inference of one model. A pass supports "an ensemble of 3 GNNs beats MWPM at d=5, p=0.003", not "the GNN beats MWPM".
+- Script: `analysis/p7_ensemble_fresh.py` -> `analysis/phase3_results/p7_ensemble_fresh.json`, CPU.
