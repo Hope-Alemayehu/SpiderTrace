@@ -2064,3 +2064,20 @@ Written and committed before the test set was sampled. Nothing below is changed 
 - **Expected:** BEATS MWPM (the stored-set effect was 13% fewer errors at p = 1.3e-4; on fresh shots it may shrink).
 - **Caveat stated now:** the ensemble costs 3x the inference of one model. A pass supports "an ensemble of 3 GNNs beats MWPM at d=5, p=0.003", not "the GNN beats MWPM".
 - Script: `analysis/p7_ensemble_fresh.py` -> `analysis/phase3_results/p7_ensemble_fresh.json`, CPU.
+
+## Phase 3, EN1 results (2026-12-21): the ensemble does NOT beat MWPM on fresh shots (LEVEL); single runs are behind MWPM there
+
+`analysis/p7_ensemble_fresh.py` -> `analysis/phase3_results/p7_ensemble_fresh.json`; CPU, 29 min. Check passed: recomputed probabilities match the saved ones on the stored set (max difference 1.2e-6 / 3.6e-6 / 1.7e-6) and the ensemble makes 578 errors there, as before. New set: `data/eval_d5_p0.003_seed20261221_200k.npz`, sha256 4cf36ee3...bbb9, all four checks pass.
+
+| Decoder | Stored set (seed 12347) | Fresh set (seed 20261221) |
+|---|---|---|
+| MWPM | 664 | **600** |
+| Correlated matching | 475 | 464 |
+| Final runs, seeds 0 / 1 / 2 | 634 / 622 / 672 (mean 642.7) | 632 / 630 / 665 (mean 642.3) |
+| 3-run ensemble (mean probability > 0.5) | 578 (exploratory) | **605** |
+
+- **Primary: LEVEL.** Ensemble vs MWPM: 214 fixed / 219 newly wrong, p = 0.85. The pre-registered pass needed fewer errors and p < 0.05; the ensemble makes 5 more errors than MWPM. **Expectation (BEATS MWPM) was wrong:** the stored-set lead (578 vs 664) did not replicate.
+- **Secondary, single runs (S15 Rule 2): AHEAD (MWPM ahead).** Every run is above 600, and the gap (42.3) exceeds the range (35). Per run: 217 / 249 (p 0.15), 236 / 266 (p 0.20), 220 / 285 (p 0.004).
+- **Why the two sets disagree:** the GNN's error counts are the same on both sets (642.7 vs 642.3); MWPM's are not (664 vs 600). The stored set happened to be a hard draw for MWPM (the difference, 64, is about 1.8 standard deviations of a difference of two such counts). So the S15 verdict "level with MWPM" leaned on a favourable MWPM count. Pooled over both sets (400,000 shots): GNN runs 1,285 on average against MWPM 1,264, 1.02x MWPM.
+- **Other secondary:** ensemble vs correlated matching 188 / 329 (p 5.8e-10, matching better); ensemble vs its best single run (seed 1) 115 / 90, p = 0.09 (not significant).
+- **Consequence for the claims:** the final model is "about level with MWPM at d=5 (1.02x over 400,000 shots; 0.97x on the first test set, 1.07x on fresh shots)", not "level, nominally below". The ensemble claim is dropped.
