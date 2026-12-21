@@ -138,6 +138,58 @@ def test_resume_without_checkpoint_refused(tmp_path, monkeypatch):
         run_main(monkeypatch, tmp_path, "--resume")
 
 
+# The final-model command (fresh shots every epoch, gated ZX links, residual +
+# LayerNorm, cosine schedule), shrunk to d=3 on CPU: the shape of the d=7 180-epoch
+# run that Kaggle's 12-hour limit stops part way. Crash after 2 of 4 epochs, resume,
+# and compare with an uninterrupted run.
+FRESH_ARGS = ["qec_run.py", "--d", "3", "--p", "0.01", "--shots", "1000", "--seeds", "0",
+              "--arms", "A", "--fresh-train", "--train-shots", "600",
+              "--residual", "--norm", "layer", "--zx-links", "zx", "--link-gate",
+              "--epochs", "4", "--patience", "4", "--lr", "1e-3", "--lr-schedule", "cosine",
+              "--lr-min", "1e-5", "--grad-clip", "1.0", "--device", "cpu"]
+FRESH_CRASH_AFTER = 2
+
+
+@pytest.fixture(scope="module")
+def fresh_runs(tmp_path_factory):
+    def run(mp, outdir, *extra):
+        mp.setattr(sys, "argv", FRESH_ARGS + ["--outdir", str(outdir), *extra])
+        qec_run.main()
+        (f,) = sorted(Path(outdir).glob("run_*.json"))
+        return json.loads(f.read_text())
+
+    full_dir, crash_dir = tmp_path_factory.mktemp("fresh_full"), tmp_path_factory.mktemp("fresh_crash")
+    out = {}
+    with pytest.MonkeyPatch.context() as mp:
+        out["full"] = run(mp, full_dir)
+        real_save = qec_run.RunCheckpoint.save_progress
+        calls = {"n": 0}
+
+        def crashing_save(self, *a, **kw):
+            real_save(self, *a, **kw)
+            calls["n"] += 1
+            if calls["n"] == FRESH_CRASH_AFTER:
+                raise Crash()
+
+        mp.setattr(qec_run.RunCheckpoint, "save_progress", crashing_save)
+        with pytest.raises(Crash):
+            run(mp, crash_dir)
+        mp.setattr(qec_run.RunCheckpoint, "save_progress", real_save)
+        (ckpt,) = checkpoint_dirs(crash_dir)
+        out["partial"] = json.loads((ckpt / "partial.json").read_text())
+        out["resumed"] = run(mp, crash_dir, "--resume")
+    return out
+
+
+def test_fresh_train_resume_matches_uninterrupted_run(fresh_runs):
+    assert fresh_runs["partial"]["in_progress"]["epochs_done"] == FRESH_CRASH_AFTER
+    full, resumed = fresh_runs["full"], fresh_runs["resumed"]
+    assert strip(resumed) == strip(full)
+    train = resumed["arms"]["A"]["lambda_grid"][0]["train"]
+    assert len(train["val_loss"]) == 4
+    assert train["resumed_after_epoch"] == FRESH_CRASH_AFTER
+
+
 def test_checkpoint_tag_ignores_only_device_outdir_resume():
     base = {"d": 3, "p": 0.01, "epochs": 4, "device": "cpu", "outdir": "a",
             "resume": False}

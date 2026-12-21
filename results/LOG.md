@@ -1988,3 +1988,49 @@ Terms: "hub-dependent pair" = two detectors more than 4 hops apart once the boun
 - **Check 2(b) fails in every run:** mean log10 S over hub-dependent fired pairs, blind vs controls: -2.52 vs -2.57 (p 0.38), -2.45 vs -2.72 (p 0.96), -2.75 vs -3.64 (p 0.98). Blind-spot shots are not hit harder.
 - **Reading (as pre-stated): contradicted.** The boundary node is a bottleneck in general, but it does not explain the blind spot. Range was already ruled out (diameter 4). The blind spot's cause is open: busy syndromes in the interior of the graph. Candidates not yet tested: capacity (depth 8 or width at 180 epochs, the S15 next step) and data (busy shots are 11% of the training stream).
 - Caveat: mean log sensitivities include exact zeros clipped at 1e-12 (inactive ReLU paths), which pull some means down (seed 2 at 4 hops); the direction is the same at every distance and run.
+
+## Phase 3, D7 (exploratory, 2026-12-21): the final model at d=7, one seed, 60 epochs; 180-epoch run stopped at epoch 110
+
+No rule was written before these runs, so nothing here is a decision. Commit 5fb2797 (clean), Kaggle GPU, the S15 final-model command at `--d 7` (fresh 300k shots per epoch, residual + LayerNorm, gated ZX links: 1,224 links at d=7, cosine schedule). Big test: the stored d=7 set (200,000 shots, MWPM 295, correlated matching 155).
+
+- **60 epochs, seed 0** (`results/run_20261219T185129Z_d7_p0.003.json`): **1,135 errors**, 3.85x MWPM (McNemar 109 fixed vs 949 newly wrong, p 7e-168). At d=5 the same model at 60 epochs was 1.21x MWPM (805.5 vs 664). Earlier d=7 GNNs without links on a fixed 100k set made 2,541 to 3,310 (S11); that comparison changes data and links at once, so it says nothing about the links alone.
+- **Where the errors are** (classical outcomes recomputed on the stored set):
+
+| Region | Shots | GNN wrong |
+|---|---|---|
+| Correlated matching right, MWPM wrong | 193 | 106 |
+| Both classical wrong | 102 | 80 |
+| Correlated matching wrong only | 53 | 16 |
+| Both classical right | 199,652 | **933** |
+
+  The GNN's own errors (both classical right) have 23.1 fired detectors on average against 15.5 for all shots; all of them have 10 or more. The busy-syndrome blind spot of d=5 (OS1) is the main failure at d=7. Note that at d=7 the graph's diameter is 6 (`graph.d7`), so 4 layers reach only 86% of detector pairs: unlike d=5, range is not ruled out here. Untested.
+- **180 epochs, seed 0: stopped by the 12-hour limit after epoch 110** (343 s per epoch, 10.5 h). Validation loss was still falling (mean of the last 10 epochs 0.0153, the 10 before 0.0161; best 0.01387 at epoch 107). The checkpoint (`checkpoint_57cf0cb384e9`, kept in the downloaded zip) resumes it; the remaining 70 epochs take about 6.7 GPU hours.
+- **Resume with fresh data is now tested** (`tests/test_checkpoint_resume.py::test_fresh_train_resume_matches_uninterrupted_run`): the final-model command at d=3 on CPU, crashed after 2 of 4 epochs and resumed, matches an uninterrupted run exactly.
+
+## Phase 3, NT1 pre-stated (2026-12-21): the final model at other noise levels, no retraining
+
+Written before any test set at another p was sampled or decoded.
+
+- **Question:** the 3 final d=5 runs (S15, 180 epochs, trained at p=0.003 only) are level with MWPM at p=0.003. Is that still true at p=0.002 and p=0.004, without retraining?
+- **Test sets:** new 200,000-shot d=5 sets at p=0.002 and p=0.004, sampled by `export_eval_set.py` with the canonical sampler seed 12347, on this Windows machine (so not the same shots Kaggle would draw; that does not matter here, every decoder sees the same file). Stored as `data/eval_d5_p0.002_seed12347_200k.npz` and `data/eval_d5_p0.004_seed12347_200k.npz`.
+- **What each decoder is given:** MWPM and correlated matching get the true model at the test p (their DEM is built at that p, as at p=0.003). The GNN gets the same: its graph's edge weights are built from the DEM at the test p (primary). Its weights are not touched. As a secondary check, the GNN is also run on the p=0.003 graph (the one it was trained on); reported, not used for the reading.
+- **Reading, at each p separately (the S15 Rule 2, unchanged):** the GNN PASSES MWPM when every run has fewer errors than MWPM, the gap (MWPM minus the mean) exceeds the range of the 3 runs, and in every run the exact McNemar test against MWPM favours the GNN with two-sided p < 0.05. MWPM is AHEAD when every run has more errors than MWPM and the gap exceeds the range. Anything else is LEVEL.
+- **Expectation:** LEVEL at p=0.002 (fewer fired detectors, the GNN's strong region). AHEAD at p=0.004: shots are busier there, and busy shots are where the GNN fails (OS1, D7).
+- Script: `analysis/p6_noise_transfer.py` -> `analysis/phase3_results/p6_noise_transfer.json`, CPU only.
+
+## Phase 3, G1 (pre-registered 2026-12-21): GIN vs GCN at d=5, 60 epochs
+
+Written before any GCN run started. Nothing below is changed after the runs.
+
+- **Question (reviewer 3):** why GIN and not a simpler GCN? Does the GINE layer beat a GCN layer when everything else is kept the same?
+- **GIN (existing, not rerun):** the 6 ZXG runs of S14, 60 epochs, 300k fresh shots per epoch, commit 5fb2797: 817 / 772 / 769 / 816 / 836 / 823, mean 805.5, range 67 (`results/run_20261211T191514Z_d5_p0.003.json` seeds 0 to 2, `results/run_20261213T020632Z_d5_p0.003.json` seeds 3 to 5). 79,593 parameters.
+- **GCN (new, 3 runs, seeds 0 1 2, one seed per Kaggle notebook):** the S14 ZXG command plus `--conv gcn`. Every layer is `GCNConv` with the matching weight -log(p/(1-p)) as its edge weight; residual + LayerNorm, the ZX links and their per-node gate (`gnn_models.GatedLinkGCN`), add/mean/max pooling and the linear head are unchanged. 39,269 parameters.
+- **What differs, by design:** GCN reads one number per edge (the weight), so it does not see dx, dy, dt, boundary-edge or flips-the-observable (`tests/test_gcn_conv.py` checks that changing them leaves its output unchanged). It averages with degree normalisation where GINE sums, and it has one linear map per layer where GINE has a 2-layer MLP, so it has half the parameters. The comparison is GIN vs GCN as standard layers, not at equal size.
+- **Caveat:** the GCN runs come from a newer commit and other sessions than the GIN runs. The default (GINE) code path is unchanged (the existing test suites pass), but this is not the same-commit design of S14.
+
+**Rule**
+- **GIN passes** when every GIN run has fewer big-test errors than every GCN run AND the mean gap exceeds the range of both configs (the S14 rule). The same rule with the names swapped decides whether GCN beats GIN. Anything else: no decision.
+- **Failed run:** more than 10x MWPM (6,640 errors). Reported separately; the rule is applied to the runs that trained, with the failure count stated. A failed GCN run is not replaced.
+- **Secondary (reported, not decisive):** one-sided exact Mann-Whitney on the run counts (6 vs 3: complete separation gives p = 1/84 = 0.012); same-seed McNemar for seeds 0 to 2; the GCN-vs-MWPM McNemar per run.
+- **Expected:** GIN passes.
+- **Analysis:** `.venv/Scripts/python analysis/zxg_compare_multi.py GIN=results/run_20261211T191514Z_d5_p0.003.json+results/run_20261213T020632Z_d5_p0.003.json GCN=<s0 json>+<s1 json>+<s2 json>`
