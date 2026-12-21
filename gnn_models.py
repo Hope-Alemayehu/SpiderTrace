@@ -83,6 +83,7 @@ READOUT_DIM = HIDDEN * 3   # default readout (add + mean + max) -> 288; see GNNB
 NORM_CHOICES = ("none", "layer")
 READOUT_CHOICES = ("add-mean-max", "mean-max", "fired")
 HEAD_CHOICES = ("linear", "mlp")
+CONV_CHOICES = ("gine", "gcn")
 _POOLS = {"add-mean-max": (global_add_pool, global_mean_pool, global_max_pool),
           "mean-max": (global_mean_pool, global_max_pool),
           "fired": (global_mean_pool, global_max_pool)}
@@ -125,6 +126,43 @@ class GatedLinkGINE(nn.Module):
         return self.nn(out)
 
 
+class GatedLinkGCN(nn.Module):
+    """GCNConv on the DEM edges plus a gated GCN sum over the ZX link edges, for
+    --conv gcn --link-gate (the GCN counterpart of GatedLinkGINE):
+
+        out = sum_{DEM j->i, self loop} n_ji W x_j
+              + g_i * sum_{link j->i} n'_ji W x_j  + b,      g_i = sigmoid(w . x_i + c)
+
+    n and n' are GCN's symmetric normalisation (gcn_norm) of the scalar edge
+    weights, on the DEM edges with self loops and on the link edges without. One
+    weight matrix W serves both, as one GCNConv would. With no link edges this is
+    exactly torch_geometric's GCNConv(hidden, hidden) (tests/test_gcn_conv.py checks
+    it with copied weights). The edge weight is the only thing GCN reads of an edge.
+    """
+
+    def __init__(self, hidden: int):
+        super().__init__()
+        from torch_geometric.nn import GCNConv
+        self.conv = GCNConv(hidden, hidden)
+        self.gate = nn.Linear(hidden, 1)
+        nn.init.zeros_(self.gate.weight)
+        nn.init.zeros_(self.gate.bias)
+        self.last_gate = None
+
+    def forward(self, x, dem_ei, dem_w, link_ei, link_w):
+        from torch_geometric.nn.conv.gcn_conv import gcn_norm
+        g = torch.sigmoid(self.gate(x))
+        self.last_gate = g.detach()
+        xw = self.conv.lin(x)
+        n = x.size(0)
+        ei, w = gcn_norm(dem_ei, dem_w, n, add_self_loops=True)
+        out = torch.zeros_like(xw).index_add_(0, ei[1], w[:, None] * xw[ei[0]])
+        if link_ei.numel():
+            lei, lw = gcn_norm(link_ei, link_w, n, add_self_loops=False)
+            out = out + g * torch.zeros_like(xw).index_add_(0, lei[1], lw[:, None] * xw[lei[0]])
+        return out + self.conv.bias
+
+
 def make_flip_head(in_dim: int, head: str = "linear") -> nn.Module:
     if head == "linear":
         return nn.Linear(in_dim, 1)
@@ -150,8 +188,21 @@ class GNNBackbone(nn.Module):
                  dropout: float = 0.1, norm: str = "none",
                  readout: str = "add-mean-max", residual: bool = False,
                  node_in_dim: int = NODE_IN_DIM, edge_in_dim: int = EDGE_IN_DIM,
-                 link_gate: bool = False, link_col: Optional[int] = None):
+                 link_gate: bool = False, link_col: Optional[int] = None,
+                 conv: str = "gine", w_mean: Optional[float] = None,
+                 w_std: Optional[float] = None):
         super().__init__()
+        # conv: "gine" (default, the original model) or "gcn" (--conv gcn): GCNConv
+        # with the matching weight -log(p/(1-p)) as its scalar edge weight, and no
+        # other edge feature. Edge column 0 holds that weight z-scored, so the raw
+        # weight is col0 * w_std + w_mean (graph_variants._dem_weight_stats for the
+        # run's d and p; positive for every edge).
+        if conv not in CONV_CHOICES:
+            raise ValueError(f"conv must be one of {CONV_CHOICES}, got {conv!r}")
+        if conv == "gcn" and (w_mean is None or w_std is None):
+            raise ValueError("conv='gcn' needs w_mean and w_std")
+        self.conv = conv
+        self.w_mean, self.w_std = w_mean, w_std
         # link_gate: message passing with GatedLinkGINE, which reads the ZX link
         # edges (edge_attr[:, link_col] == 1) through a learned gate and the DEM
         # edges exactly as GINEConv does. Needs a graph built with zx_links.
@@ -181,7 +232,11 @@ class GNNBackbone(nn.Module):
                 nn.Linear(hidden, hidden),
             )
             # edge_dim projects the edge features to `hidden` internally.
-            if link_gate:
+            if conv == "gcn":
+                from torch_geometric.nn import GCNConv
+                self.convs.append(GatedLinkGCN(hidden) if link_gate
+                                  else GCNConv(hidden, hidden))
+            elif link_gate:
                 self.convs.append(GatedLinkGINE(mlp, hidden, edge_in_dim))
             else:
                 self.convs.append(GINEConv(mlp, train_eps=True, edge_dim=edge_in_dim))
@@ -201,6 +256,13 @@ class GNNBackbone(nn.Module):
             is_link = edge_attr[:, self.link_col] > 0.5
             dem = (edge_index[:, ~is_link], edge_attr[~is_link])
             link = (edge_index[:, is_link], edge_attr[is_link])
+        if self.conv == "gcn":
+            # GCN reads one scalar per edge: the raw matching weight.
+            raw = lambda ea: ea[:, 0] * self.w_std + self.w_mean
+            if self.link_gate:
+                dem, link = (dem[0], raw(dem[1])), (link[0], raw(link[1]))
+            else:
+                edge_attr = raw(edge_attr)
         for i, conv in enumerate(self.convs):
             h = conv(x, *dem, *link) if self.link_gate else conv(x, edge_index, edge_attr)
             if self.norms:

@@ -731,9 +731,10 @@ def link_gate_stats(model, dataset, device, max_graphs=20000):
     Returns None for a model without link gates."""
     import torch
     from torch_geometric.loader import DataLoader
-    from gnn_models import GatedLinkGINE
+    from gnn_models import GatedLinkGCN, GatedLinkGINE
 
-    convs = [c for c in model.backbone.convs if isinstance(c, GatedLinkGINE)]
+    convs = [c for c in model.backbone.convs
+             if isinstance(c, (GatedLinkGINE, GatedLinkGCN))]
     if not convs:
         return None
     col = model.backbone.link_col
@@ -877,12 +878,18 @@ def provenance(config):
 # --------------------------------------------------------------------------------------
 # Config keys allowed to differ between a run and its resume.
 _RESUME_FREE_KEYS = ("resume", "device", "outdir")
+_TAG_DEFAULTS_OMITTED = {"conv": "gine"}
 
 
 def checkpoint_tag(config):
     """Short hash of every config value that determines the run's results."""
     import hashlib
     key = {k: v for k, v in config.items() if k not in _RESUME_FREE_KEYS}
+    # Options added after runs that may still be resumed: at their default they
+    # leave the tag unchanged, so an older checkpoint is still found.
+    for k, default in _TAG_DEFAULTS_OMITTED.items():
+        if k in key and key[k] == default:
+            del key[k]
     return hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -1003,7 +1010,7 @@ def run_arm(kind, d, p, shots, split_seed, model_seeds, lambdas, epochs, device,
             norm="none", readout="add-mean-max", checkpoint=None, big_test_ds=None,
             train_opts=None, head="linear", residual=False, depth=None,
             boundary="global", sublattice_types=False, fresh=None,
-            zx_links="none", link_gate=False):
+            zx_links="none", link_gate=False, conv="gine"):
     """Run one arm across all seeds, sweeping lambda per seed (Option A) and
     selecting best-by-validation. Returns the full grid plus the selected-lambda
     test results, and keeps the per-example correctness mask on the shared test set
@@ -1031,6 +1038,10 @@ def run_arm(kind, d, p, shots, split_seed, model_seeds, lambdas, epochs, device,
     IDENTICALLY to every arm. With the defaults neither enters graph_args or
     model_args, so the default run is the original one.
 
+    conv ("gine", "gcn") picks the message-passing layer (gnn_models.GNNBackbone).
+    "gcn" also passes the d/p matching-weight statistics the GCN layer needs to
+    recover the raw edge weight. With the default, model_args is unchanged.
+
     train_opts: optimisation options passed to train() (lr, lr_schedule, lr_min,
     grad_clip, patience), applied IDENTICALLY to every arm; None or {} keeps
     train()'s defaults, the original training.
@@ -1057,6 +1068,10 @@ def run_arm(kind, d, p, shots, split_seed, model_seeds, lambdas, epochs, device,
     if zx_links != "none":
         # is_link is always the LAST edge column (graph_variants.build_spec).
         model_args.update(link_gate=link_gate, link_col=edge_in - 1)
+    if conv != "gine":
+        from qec_zx_dataset import build_circuit
+        w_mean, w_std = graph_variants._dem_weight_stats(build_circuit(d, p))
+        model_args.update(conv=conv, w_mean=float(w_mean), w_std=float(w_std))
 
     def variant(ds):
         return graph_variants.transform(ds, d, p, **graph_args)
@@ -1399,7 +1414,7 @@ def main():
                          "errors on the test split: a fingerprint that the test set "
                          "is the expected one. Default: no check.")
     # ---- backbone options (all arms). Defaults reproduce the ORIGINAL backbone. ----
-    from gnn_models import HEAD_CHOICES, NORM_CHOICES, READOUT_CHOICES
+    from gnn_models import CONV_CHOICES, HEAD_CHOICES, NORM_CHOICES, READOUT_CHOICES
     from graph_variants import BOUNDARY_CHOICES, ZX_LINK_CHOICES
     ap.add_argument("--norm", choices=NORM_CHOICES, default="none",
                     help="normalization after each GINEConv: 'layer' = LayerNorm "
@@ -1435,6 +1450,12 @@ def main():
                          "same number of links moved to non-partner detectors at the "
                          "same time gap (graph_variants). Applies to every arm. "
                          "Default: none, as before.")
+    ap.add_argument("--conv", choices=CONV_CHOICES, default="gine",
+                    help="message-passing layer: 'gcn' = GCNConv with the matching "
+                         "weight -log(p/(1-p)) as its only edge input (no dx/dy/dt, "
+                         "boundary or observable features). Everything else (residual, "
+                         "norm, ZX links and gate, pooling, head) is unchanged. "
+                         "Default: gine, as before.")
     ap.add_argument("--link-gate", action="store_true",
                     help="read the --zx-links edges through a learned per-node gate "
                          "(gnn_models.GatedLinkGINE) instead of as ordinary edges. "
@@ -1510,7 +1531,7 @@ def main():
     arch_args = dict(norm=args.norm, readout=args.readout, head=args.head,
                      residual=args.residual, depth=args.depth, boundary=args.boundary,
                      sublattice_types=args.sublattice_types,
-                     zx_links=args.zx_links, link_gate=args.link_gate)
+                     zx_links=args.zx_links, link_gate=args.link_gate, conv=args.conv)
     if args.extra_train_seed is not None and args.train_shots is None:
         ap.error("--extra-train-seed only applies with --train-shots")
     big_seed = None
