@@ -2081,3 +2081,21 @@ Written and committed before the test set was sampled. Nothing below is changed 
 - **Why the two sets disagree:** the GNN's error counts are the same on both sets (642.7 vs 642.3); MWPM's are not (664 vs 600). The stored set happened to be a hard draw for MWPM (the difference, 64, is about 1.8 standard deviations of a difference of two such counts). So the S15 verdict "level with MWPM" leaned on a favourable MWPM count. Pooled over both sets (400,000 shots): GNN runs 1,285 on average against MWPM 1,264, 1.02x MWPM.
 - **Other secondary:** ensemble vs correlated matching 188 / 329 (p 5.8e-10, matching better); ensemble vs its best single run (seed 1) 115 / 90, p = 0.09 (not significant).
 - **Consequence for the claims:** the final model is "about level with MWPM at d=5 (1.02x over 400,000 shots; 0.97x on the first test set, 1.07x on fresh shots)", not "level, nominally below". The ensemble claim is dropped.
+
+## Phase 3, G1 results (2026-12-22): GIN PASSES against GCN; GCN makes about 2.8x the errors
+
+Runs: `results/run_20261221T110920Z_d5_p0.003.json` (seed 0) and `results/run_20261221T140117Z_d5_p0.003.json` (seeds 1, 2), both at commit 6498d96, clean tree, torch_geometric 2.8.1, `--conv gcn`, all four eval-set checks pass, MWPM reproduced (664).
+
+**Deviation from the pre-registration:** seeds 1 and 2 ran in one Kaggle call (`--seeds 1 2`), not one notebook each. `qec_run.py` resets the seed before each run and the fresh training shots depend on the epoch, not on which seeds share the call; the GIN runs were made the same way (3 seeds per call). Decided before either result was seen.
+
+| Config | Params | Seeds | Big-test errors | Mean | Range | Failed |
+|---|---|---|---|---|---|---|
+| GIN (GINE), S14 | 79,593 | 0 to 5 | 817 / 772 / 769 / 816 / 836 / 823 | 805.5 | 67 | 0 |
+| GCN | 39,269 | 0, 1, 2 | 2,184 / 2,344 / 2,323 | 2,283.7 | 160 | 0 |
+
+- **Primary: GIN PASSES.** Every GIN run (worst 836) is below every GCN run (best 2,184); the mean gap (1,478.2) exceeds both ranges (67, 160). Expectation (GIN passes) was right; the size of the gap was not expected.
+- **Secondary:** Mann-Whitney one-sided, 6 vs 3, complete separation: p = 0.0119. Same-seed McNemar, GCN vs GIN (fixed / newly wrong): seed 0 226 / 1,593; seed 1 200 / 1,772; seed 2 174 / 1,728 (all p < 1e-250). GCN vs MWPM per run: 189 / 1,709, 178 / 1,858, 186 / 1,845 (all p < 1e-300).
+- **Training was normal:** smooth loss, final validation loss 0.037 to 0.039 on all three seeds; no divergence. The link gate is nearly shut in layer 1 on all three seeds (0.004, 0.027, 0.003); later layers use the links.
+- **What the test can and cannot say:** GCN differs from GINE in three ways at once: (1) it reads one scalar per edge, not the six edge features (no dx, dy, dt, boundary or flips-the-observable); (2) it aggregates with degree normalisation (a weighted average) where GINE sums; (3) one linear map per layer instead of a 2-layer MLP (half the parameters). The test does not separate them. Not equal-size by design (see the pre-registration).
+- **Setup caveat:** the GCN edge weight is the matching weight -log(p/(1-p)), which is larger for rarer faults, so rarer faults get slightly louder messages. This was the specified design; a variant with the fault probability as the weight is untested.
+- **Next (not run):** GINE with the edge features zeroed (isolates (1)); GCN with probability edge weights.
