@@ -2099,3 +2099,14 @@ Runs: `results/run_20261221T110920Z_d5_p0.003.json` (seed 0) and `results/run_20
 - **What the test can and cannot say:** GCN differs from GINE in three ways at once: (1) it reads one scalar per edge, not the six edge features (no dx, dy, dt, boundary or flips-the-observable); (2) it aggregates with degree normalisation (a weighted average) where GINE sums; (3) one linear map per layer instead of a 2-layer MLP (half the parameters). The test does not separate them. Not equal-size by design (see the pre-registration).
 - **Setup caveat:** the GCN edge weight is the matching weight -log(p/(1-p)), which is larger for rarer faults, so rarer faults get slightly louder messages. This was the specified design; a variant with the fault probability as the weight is untested.
 - **Next (not run):** GINE with the edge features zeroed (isolates (1)); GCN with probability edge weights.
+
+## Phase 3, NT2 pre-stated (2026-12-22): the final model at p=0.001, no retraining (descriptive only)
+
+Written and committed before the p=0.001 test set was sampled. Nothing below is changed after the run.
+
+- **Question:** one more point for the noise sweep of NT1 (p=0.002, 0.003, 0.004): how do the 3 final d=5 runs (S15, 180 epochs, trained at p=0.003 only) do at p=0.001, without retraining?
+- **Test set:** 200,000 new d=5, p=0.001 shots, same circuit type as the other sets (rotated surface code memory, 5 rounds), `export_eval_set.py --d 5 --p 0.001 --big-test-seed 20261222`, on this machine: `data/eval_d5_p0.001_seed20261222_200k.npz`. The seed is used by nothing else (training: 12345, 12346, 13,345,001 to 13,345,180; tests: 12347 at p=0.002/0.003/0.004, 20261221 for EN1).
+- **What each decoder is given (as NT1):** MWPM and correlated matching get the DEM at p=0.001. The GNN's graph and ZX links are built from the p=0.001 DEM (primary); its weights are not touched. Secondary: the GNN on the p=0.003 graph it was trained on.
+- **Descriptive only, not pass/fail:** at p=0.001 errors are rare. Expected roughly 20 to 30 MWPM errors on 200k shots (MWPM was 193 at p=0.002, and errors scale about as p^3 at d=5). With counts this small, S15 Rule 2 and McNemar cannot separate the decoders unless the difference is large, so no PASSES / LEVEL / AHEAD reading is made. Reported: each run's errors, the mean, MWPM, correlated matching, the GNN/MWPM ratio, and the McNemar counts (b = MWPM wrong and GNN right, c = GNN wrong and MWPM right) for the run whose error count is closest to the 3-run mean (ties: the lower seed).
+- **Check before the test:** the same code must reproduce each run's stored p=0.003 big-test wrong shots exactly; otherwise the script stops.
+- Script: `analysis/p8_noise_p0001.py` -> `analysis/phase3_results/p8_noise_p0001.json`, CPU.
