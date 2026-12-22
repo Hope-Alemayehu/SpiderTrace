@@ -2110,3 +2110,19 @@ Written and committed before the p=0.001 test set was sampled. Nothing below is 
 - **Descriptive only, not pass/fail:** at p=0.001 errors are rare. Expected roughly 20 to 30 MWPM errors on 200k shots (MWPM was 193 at p=0.002, and errors scale about as p^3 at d=5). With counts this small, S15 Rule 2 and McNemar cannot separate the decoders unless the difference is large, so no PASSES / LEVEL / AHEAD reading is made. Reported: each run's errors, the mean, MWPM, correlated matching, the GNN/MWPM ratio, and the McNemar counts (b = MWPM wrong and GNN right, c = GNN wrong and MWPM right) for the run whose error count is closest to the 3-run mean (ties: the lower seed).
 - **Check before the test:** the same code must reproduce each run's stored p=0.003 big-test wrong shots exactly; otherwise the script stops.
 - Script: `analysis/p8_noise_p0001.py` -> `analysis/phase3_results/p8_noise_p0001.json`, CPU.
+
+## Phase 3, NT2 results (2026-12-22): at p=0.001 the GNN makes 17.7 errors against MWPM's 24 (0.74x); too few to separate (descriptive)
+
+`analysis/p8_noise_p0001.py` -> `analysis/phase3_results/p8_noise_p0001.json`; CPU, 44 min. Check passed: the 3 runs reproduce their stored p=0.003 wrong shots exactly (634 / 622 / 672). New set `data/eval_d5_p0.001_seed20261222_200k.npz`, sha256 af500425...0ee655, all four checks pass; 1.76 fired detectors per shot on average.
+
+| Decoder | Errors at p=0.001 (200,000 shots) |
+|---|---|
+| GNN, seeds 0 / 1 / 2 (p=0.001 graph) | 18 / 17 / 18 (mean 17.7) |
+| MWPM | 24 |
+| Correlated matching | 16 |
+
+- **GNN / MWPM: 0.74x** (GNN / correlated matching: 1.10x).
+- **Run closest to the mean: seed 0** (18; tie with seed 2, lower seed taken as stated). Against MWPM: b = 11 (MWPM wrong, GNN right), c = 5 (GNN wrong, MWPM right), exact McNemar p = 0.21. Other runs: 11 / 4 (p 0.12), 11 / 5 (p 0.21).
+- **Too few to separate:** 15 to 16 discordant shots per run; no run differs significantly from MWPM. The direction favours the GNN, as at p=0.002. Descriptive only, as pre-stated; no rule reading.
+- **Secondary:** on the p=0.003 graph the GNN was trained on, identical counts (18 / 17 / 18, same McNemar counts); as in NT1, the graph's p barely matters.
+- **Sweep, GNN mean / MWPM:** 0.74x at p=0.001, 0.81x at 0.002, 0.97x at 0.003 (stored set), 1.11x at 0.004. The ratio rises with noise: the GNN is relatively strongest on quiet shots.

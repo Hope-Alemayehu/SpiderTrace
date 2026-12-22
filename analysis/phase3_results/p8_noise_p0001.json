@@ -1,0 +1,108 @@
+{
+ "pre_stated": "results/LOG.md, Phase 3, NT2 pre-stated",
+ "runs": [
+  "results/run_20261214T011003Z_d5_p0.003.json",
+  "results/run_20261213T232033Z_d5_p0.003.json",
+  "results/run_20261214T132612Z_d5_p0.003.json"
+ ],
+ "seeds": [
+  0,
+  1,
+  2
+ ],
+ "descriptive_only": true,
+ "reproduces_p0.003": true,
+ "level": {
+  "eval_set": "data/eval_d5_p0.001_seed20261222_200k.npz",
+  "sha256": "af500425e9f6d4d244338a49e814cf9e7020ad593bc695d6acda31200d0ee655",
+  "checks": {
+   "format_d_p_shots": true,
+   "dem_fingerprint": true,
+   "bits_consistent": true,
+   "mwpm_reproduced": true
+  },
+  "n_shots": 200000,
+  "mean_fired": 1.76371,
+  "mwpm_errors": 24,
+  "corr_errors": 16,
+  "gnn_test_p_graph": {
+   "graph_p": 0.001,
+   "errors": [
+    18,
+    17,
+    18
+   ],
+   "mean": 17.666666666666668,
+   "range": 1,
+   "ratio_to_mwpm": 0.7361111111111112,
+   "ratio_to_corr": 1.1041666666666667,
+   "mcnemar_vs_mwpm": [
+    {
+     "discordant_a_right_b_wrong": 11,
+     "discordant_a_wrong_b_right": 5,
+     "n_discordant": 16,
+     "p_value": 0.210113525390625,
+     "method": "exact_binomial"
+    },
+    {
+     "discordant_a_right_b_wrong": 11,
+     "discordant_a_wrong_b_right": 4,
+     "n_discordant": 15,
+     "p_value": 0.11846923828124999,
+     "method": "exact_binomial"
+    },
+    {
+     "discordant_a_right_b_wrong": 11,
+     "discordant_a_wrong_b_right": 5,
+     "n_discordant": 16,
+     "p_value": 0.210113525390625,
+     "method": "exact_binomial"
+    }
+   ],
+   "mean_closest_seed": 0,
+   "mean_closest_b_mwpm_wrong_gnn_right": 11,
+   "mean_closest_c_gnn_wrong_mwpm_right": 5,
+   "mean_closest_p": 0.210113525390625
+  },
+  "gnn_train_p_graph": {
+   "graph_p": 0.003,
+   "errors": [
+    18,
+    17,
+    18
+   ],
+   "mean": 17.666666666666668,
+   "range": 1,
+   "ratio_to_mwpm": 0.7361111111111112,
+   "ratio_to_corr": 1.1041666666666667,
+   "mcnemar_vs_mwpm": [
+    {
+     "discordant_a_right_b_wrong": 11,
+     "discordant_a_wrong_b_right": 5,
+     "n_discordant": 16,
+     "p_value": 0.210113525390625,
+     "method": "exact_binomial"
+    },
+    {
+     "discordant_a_right_b_wrong": 11,
+     "discordant_a_wrong_b_right": 4,
+     "n_discordant": 15,
+     "p_value": 0.11846923828124999,
+     "method": "exact_binomial"
+    },
+    {
+     "discordant_a_right_b_wrong": 11,
+     "discordant_a_wrong_b_right": 5,
+     "n_discordant": 16,
+     "p_value": 0.210113525390625,
+     "method": "exact_binomial"
+    }
+   ],
+   "mean_closest_seed": 0,
+   "mean_closest_b_mwpm_wrong_gnn_right": 11,
+   "mean_closest_c_gnn_wrong_mwpm_right": 5,
+   "mean_closest_p": 0.210113525390625
+  }
+ },
+ "runtime_s": 2644.8203513622284
+}
