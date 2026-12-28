@@ -2126,3 +2126,57 @@ Written and committed before the p=0.001 test set was sampled. Nothing below is 
 - **Too few to separate:** 15 to 16 discordant shots per run; no run differs significantly from MWPM. The direction favours the GNN, as at p=0.002. Descriptive only, as pre-stated; no rule reading.
 - **Secondary:** on the p=0.003 graph the GNN was trained on, identical counts (18 / 17 / 18, same McNemar counts); as in NT1, the graph's p barely matters.
 - **Sweep, GNN mean / MWPM:** 0.74x at p=0.001, 0.81x at 0.002, 0.97x at 0.003 (stored set), 1.11x at 0.004. The ratio rises with noise: the GNN is relatively strongest on quiet shots.
+
+## Phase 3, LF1 pre-registered (2026-12-28): do the ZX links help at the final training length, and is it more than extra compute?
+
+Written and committed before any new LF1 run started and before the sealed test set was sampled. Nothing below is changed after the runs.
+
+- **Question:** at d=5, p=0.003 and the final training length, does giving the GNN the cross-sublattice fault links that DEM decomposition removes reduce logical errors? If so, does the gain come from the fault structure, and does it survive an equal-compute comparison?
+- **Why:** S14 showed the links help at 60 epochs (805.5 vs 876.7). The final model trains for 180, and no-links was never run at that length. Links also cost 1.52x per epoch, so S14 does not rule out extra compute.
+- **What the links are:** exactly the cross-sublattice detector pairs of Stim's non-decomposed DEM. `pauli_webs.py` derives the same pairs from Pauli webs (`tests/test_pauli_webs.py`). A pass supports "restoring correlations the decomposition removed", not "ZX adds information to the DEM".
+
+**Runs** (all at commit 5fb2797, clean, Kaggle T4; torch 2.11.0, torch_geometric 2.8.1, stim 1.16.0, PyMatching 2.4.0; 300,000 fresh shots per epoch, S15 recipe)
+
+| Arm | Flags | Epochs | Seeds | New runs | Expected hours |
+|---|---|---|---|---|---|
+| links | `--zx-links zx --link-gate` | 180 | 0 to 4 | 3, 4 (0 to 2 reused from S15) | 11 |
+| shuffled | `--zx-links shuffled --link-gate` | 180 | 0 to 4 | 5 | 28 |
+| nolinks | none | 180 | 0 to 4 | 5 | 19 |
+| nolinks_long | none | 273 | 0 to 4 | 5 | 28 |
+
+- 273 epochs is 180 x 112.8 / 74.4 seconds per epoch: the GPU time of the links arm. It also sees 1.52x more distinct shots (81.9M vs 54M), so H3 favours the no-links arm on data.
+- **Known before writing this:** the three reused links runs make 634 / 622 / 672 errors on the stored set. Their sealed-set results are unknown.
+
+**Sealed test set:** 10 files of 200,000 shots, `export_eval_set.py` sampler seeds 20270001 to 20270010, 2,000,000 shots in total. No training, split or earlier test uses these seeds. No GNN is scored on it until all 20 runs are in. `analysis/p9_links_final.py score` enforces this and refuses to run twice.
+
+**Each run also prints errors on the old stored set (seed 12347).** Those numbers decide nothing, and no run is added, dropped or changed because of them, except by the failure rule.
+
+**Failed runs:** a run with more than 6,640 stored-set errors (10x MWPM) failed to train. It is reported, and the next unused seed (5, then 6) is run for that arm. A run that crashes or times out is rerun with the same seed. The analysis uses the 5 lowest-numbered trained seeds of each arm.
+
+**Primary tests:** exact one-sided permutation test on the 5 vs 5 error counts, alpha = 0.025 each, in this fixed order. A test counts only if every test before it passed, which keeps the overall chance of a false pass at 0.025 or less.
+- **H1:** links has fewer errors than nolinks.
+- **H2:** links has fewer errors than shuffled.
+- **H3:** links has fewer errors than nolinks_long.
+
+This replaces the earlier range rule, whose range term gets harder to pass as runs are added. For every test, report the percentage of errors removed with a 95% confidence interval (Welch, over runs), whether or not it passes.
+
+**What will be claimed**
+
+| Passed | Claim |
+|---|---|
+| None | No advantage of the links shown at 180 epochs. S14 stands for 60 epochs only. |
+| H1 | The links arm beats no links, but the gain is not shown to come from the fault structure. |
+| H1, H2 | The fault structure helps at equal data and epochs. An advantage at equal GPU time is not shown. |
+| H1, H2, H3 | The fault structure improves the GNN at d=5, p=0.003, beyond extra edges and extra GPU time. |
+
+"Not passed" is reported as "not shown", never as "no effect".
+
+**Power (simulated, normal run-to-run spread):** the spread has been 3 to 4% of the mean. For a true gain of 8% (the S14 size), a single test passes 81 to 96% of the time. At 5% it passes 43 to 66%, and at 3% only 18 to 28%. A small real gain in H3 can easily be missed.
+
+**Secondary (reported, not decisive):** each arm against MWPM and correlated matching (ratios, McNemar per run); errors by region (K, both wrong, correlated wrong only, both right) and by fired count (under 10, 10 or more); Tesseract on the sealed set as a near-optimal reference.
+
+**Expected:** H1 and H2 pass. H3 is uncertain: on the S15 slopes, 1.52x more training alone is worth about 60 to 145 stored-set errors, and the S14 link gain was 71.
+
+**Scope:** d=5, p=0.003, uniform circuit-level depolarizing noise, memory-Z, this backbone. No claim about other distances or noise models follows.
+
+- **Analysis:** `python analysis/p9_links_final.py check --runs results/lf1/*.json` at any time (prints no error counts), then `score` once.
